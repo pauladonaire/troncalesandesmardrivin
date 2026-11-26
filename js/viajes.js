@@ -235,12 +235,7 @@ function crearFila(idx) {
     <td class="col-descripcion"><input type="text" class="f-desc" placeholder="Opcional"></td>
   `;
 
-  const tripOpciones = (window.DATOS.tripulantes || []).map(t => ({
-    value: t.nombre_completo,
-    labelCorto: t.nombre_completo,
-    label: t.nombre_completo + ' — ' + t.email,
-    extra: { nombre: t.nombre_completo, email: t.email }
-  }));
+  const tripOpciones = mapTripulantesAOpciones(window.DATOS.tripulantes);
 
   const refs = {};
 
@@ -296,7 +291,7 @@ function crearFila(idx) {
     opciones:     getRutasOpciones(''),
     placeholder:  'Buscar ruta... *',
     mensajeVacio: 'No hay rutas maestras cargadas',
-    onChange: () => {}
+    onChange: () => onRutaChange(idx)
   });
 
   refs.cond = crearDropdownSimple({
@@ -634,6 +629,30 @@ function marcarPatentesDuplicadas() {
 function onVehiculoChange(idx, code) {
   actualizarEmpleador(idx, code);
   actualizarEtiquetasCosto(idx, code);
+  actualizarConductoresDisponibles(idx);
+}
+
+// Driv.in permite mezclar conductores de cualquier empleador en un vehículo,
+// pero para liquidar después no corresponde — se limita el combo de
+// conductores a los que tienen el mismo empleador que el vehículo elegido.
+// Si ningún conductor sincronizado tiene ese dato cargado, no se bloquea:
+// se muestran todos (ver getConductoresDelEmpleador en componentes.js).
+function actualizarConductoresDisponibles(idx) {
+  const refs = filaRefs[idx];
+  if (!refs) return;
+  const empleador = getEmpleadorDeFila(idx);
+  const opciones  = mapTripulantesAOpciones(getConductoresDelEmpleador(empleador));
+
+  if (refs.cond) {
+    const prev = refs.cond.getValue();
+    refs.cond.setOpciones(opciones);
+    if (prev && !opciones.some(o => o.value === prev)) refs.cond.reset();
+  }
+  if (refs.cond2) {
+    const prev2 = refs.cond2.getValue();
+    refs.cond2.setOpciones(opciones);
+    if (prev2 && !opciones.some(o => o.value === prev2)) refs.cond2.reset();
+  }
 }
 
 function getEmpleadorDeVehiculo(code) {
@@ -783,6 +802,12 @@ function actualizarEtiquetasIngreso(idx, proveedorNombre) {
   ms.contenedor.dataset.selected = '[]';
   msRefs[msId] = ms;
   td.appendChild(ms.contenedor);
+
+  // Express Linea / Autotransportes Andesmar S.A. siempre van con la misma
+  // etiqueta de ingreso — se preselecciona sola (ver componentes.js).
+  const rutaActual = filaRefs[idx]?.ruta?.getValue() || '';
+  const forzada = buscarEtiquetaIngresoForzada(proveedorNombre, rutaActual, items.map(i => i.nombre));
+  if (forzada) ms.setSeleccion([forzada]);
 }
 
 // ── Proveedor change → ingreso + rutas (Mejoras 7+8) ──
@@ -791,6 +816,17 @@ function onProveedorChange(idx, prov) {
   actualizarEtiquetasIngreso(idx, prov);
   const refs = filaRefs[idx];
   if (refs && refs.ruta) refs.ruta.setOpciones(getRutasOpciones(prov));
+}
+
+// Ruta cambiada → si el proveedor de la fila tiene etiqueta de ingreso
+// forzada (ver componentes.js), re-evalúa cuál corresponde (ej. variante
+// "TRF") con la ruta ya elegida. Para el resto de los proveedores no toca
+// nada — se preserva la selección manual como hasta ahora.
+function onRutaChange(idx) {
+  const refs = filaRefs[idx];
+  if (!refs || !refs.prov) return;
+  const prov = refs.prov.getValue();
+  if (esProveedorConEtiquetaIngresoForzada(prov)) actualizarEtiquetasIngreso(idx, prov);
 }
 
 // ── Validación (Mejoras 5+18) ──
@@ -1031,13 +1067,6 @@ async function syncViajesDatos(accion, badgeId, btnId) {
 
 // Mejora 19: refrescar opciones de dropdowns y etiquetas preservando selección
 function refrescarFilasExistentes() {
-  const tripOpciones = (window.DATOS.tripulantes || []).map(t => ({
-    value: t.nombre_completo,
-    labelCorto: t.nombre_completo,
-    label: t.nombre_completo + ' — ' + t.email,
-    extra: { nombre: t.nombre_completo, email: t.email }
-  }));
-
   document.querySelectorAll('#tripsTbody tr').forEach(tr => {
     const idx  = Number(tr.dataset.idx);
     const refs = filaRefs[idx];
@@ -1072,8 +1101,9 @@ function refrescarFilasExistentes() {
 
     if (refs.ruta) refs.ruta.setOpciones(getRutasOpciones(refs.prov ? refs.prov.getValue() : ''));
 
-    if (refs.cond)  refs.cond.setOpciones(tripOpciones);
-    if (refs.cond2) refs.cond2.setOpciones(tripOpciones);
+    const tripOpcionesFila = mapTripulantesAOpciones(getConductoresDelEmpleador(getEmpleadorDeFila(idx)));
+    if (refs.cond)  refs.cond.setOpciones(tripOpcionesFila);
+    if (refs.cond2) refs.cond2.setOpciones(tripOpcionesFila);
 
     const vCode   = refs.veh?.getValue();
     const pNombre = refs.prov?.getValue();

@@ -229,13 +229,15 @@ function leerTodosLosDatos_() {
 
   const tripulantes = rowsTripulantes.slice(1).map(function(r) {
     return {
-      id:              r[0] || '',
-      email:           r[1] || '',
-      first_name:      r[2] || '',
-      last_name:       r[3] || '',
-      nombre_completo: r[4] || ((r[2] || '') + ' ' + (r[3] || '')).trim(),
-      phone:           r[5] || '',
-      is_active:       r[8] !== 'false' && r[8] !== 'FALSE'
+      id:              r[0]  || '',
+      email:           r[1]  || '',
+      first_name:      r[2]  || '',
+      last_name:       r[3]  || '',
+      nombre_completo: r[4]  || ((r[2] || '') + ' ' + (r[3] || '')).trim(),
+      phone:           r[5]  || '',
+      dni:             r[6]  || '',
+      is_active:       r[8] !== 'false' && r[8] !== 'FALSE',
+      employer_name:   r[10] || '' // para limitar el combo de conductores al empleador del vehículo elegido
     };
   });
 

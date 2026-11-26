@@ -259,12 +259,7 @@ function crearGrupo(idx) {
     <div class="paradas-list" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"></div>
   `;
 
-  const tripOpciones = (window.DATOS.tripulantes || []).map(t => ({
-    value: t.nombre_completo,
-    labelCorto: t.nombre_completo,
-    label: t.nombre_completo + ' — ' + t.email,
-    extra: { nombre: t.nombre_completo, email: t.email }
-  }));
+  const tripOpciones = mapTripulantesAOpciones(window.DATOS.tripulantes);
 
   const refs = { paradas: [] };
 
@@ -309,7 +304,7 @@ function crearGrupo(idx) {
     opciones:     getRutasOpciones(''),
     placeholder:  'Buscar ruta... *',
     mensajeVacio: 'No hay rutas maestras cargadas',
-    onChange: () => {}
+    onChange: () => onRutaChange(idx)
   });
 
   refs.cond = crearDropdownSimple({
@@ -469,6 +464,7 @@ function marcarPatentesDuplicadas() {
 function onVehiculoChange(idx, code) {
   actualizarEmpleador(idx, code);
   actualizarEtiquetasCosto(idx, code);
+  actualizarConductoresDisponibles(idx);
 }
 
 function getEmpleadorDeVehiculo(code) {
@@ -493,6 +489,29 @@ function actualizarEmpleador(idx, code) {
 
 function getEmpleadorDeGrupo(idx) {
   return document.getElementById('td-emp-' + idx)?.dataset.empleador || '';
+}
+
+// Driv.in permite mezclar conductores de cualquier empleador en un vehículo,
+// pero para liquidar después no corresponde — se limita el combo de
+// conductores a los que tienen el mismo empleador que el vehículo elegido.
+// Si ningún conductor sincronizado tiene ese dato cargado, no se bloquea:
+// se muestran todos (ver getConductoresDelEmpleador en componentes.js).
+function actualizarConductoresDisponibles(idx) {
+  const refs = grupoRefs[idx];
+  if (!refs) return;
+  const empleador = getEmpleadorDeGrupo(idx);
+  const opciones  = mapTripulantesAOpciones(getConductoresDelEmpleador(empleador));
+
+  if (refs.cond) {
+    const prev = refs.cond.getValue();
+    refs.cond.setOpciones(opciones);
+    if (prev && !opciones.some(o => o.value === prev)) refs.cond.reset();
+  }
+  if (refs.cond2) {
+    const prev2 = refs.cond2.getValue();
+    refs.cond2.setOpciones(opciones);
+    if (prev2 && !opciones.some(o => o.value === prev2)) refs.cond2.reset();
+  }
 }
 
 // ── Etiquetas Costo — vehículo → employer → col M(12) → col AA(26) ──
@@ -596,12 +615,29 @@ function actualizarEtiquetasIngreso(idx, proveedorNombre) {
   ms.contenedor.dataset.selected = '[]';
   msRefs[msId] = ms;
   td.appendChild(ms.contenedor);
+
+  // Express Linea / Autotransportes Andesmar S.A. siempre van con la misma
+  // etiqueta de ingreso — se preselecciona sola (ver componentes.js).
+  const rutaActual = grupoRefs[idx]?.ruta?.getValue() || '';
+  const forzada = buscarEtiquetaIngresoForzada(proveedorNombre, rutaActual, items.map(i => i.nombre));
+  if (forzada) ms.setSeleccion([forzada]);
 }
 
 function onProveedorChange(idx, prov) {
   actualizarEtiquetasIngreso(idx, prov);
   const refs = grupoRefs[idx];
   if (refs && refs.ruta) refs.ruta.setOpciones(getRutasOpciones(prov));
+}
+
+// Ruta cambiada → si el proveedor del grupo tiene etiqueta de ingreso
+// forzada (ver componentes.js), re-evalúa cuál corresponde (ej. variante
+// "TRF") con la ruta ya elegida. Para el resto de los proveedores no toca
+// nada — se preserva la selección manual como hasta ahora.
+function onRutaChange(idx) {
+  const refs = grupoRefs[idx];
+  if (!refs || !refs.prov) return;
+  const prov = refs.prov.getValue();
+  if (esProveedorConEtiquetaIngresoForzada(prov)) actualizarEtiquetasIngreso(idx, prov);
 }
 
 // ── Validación ──
@@ -899,12 +935,6 @@ async function syncViajesDatos(accion, badgeId, btnId) {
 }
 
 function refrescarGruposExistentes() {
-  const tripOpciones = (window.DATOS.tripulantes || []).map(t => ({
-    value: t.nombre_completo,
-    labelCorto: t.nombre_completo,
-    label: t.nombre_completo + ' — ' + t.email,
-    extra: { nombre: t.nombre_completo, email: t.email }
-  }));
   const dirOpciones = (window.DATOS.direcciones || []).map(d => ({
     value: d.code, labelCorto: d.code,
     label: '[' + d.code + '] — ' + (d.name || '') + ' | ' + (d.address1 || '') + ', ' + (d.city || '')
@@ -939,8 +969,9 @@ function refrescarGruposExistentes() {
 
     if (refs.ruta) refs.ruta.setOpciones(getRutasOpciones(refs.prov ? refs.prov.getValue() : ''));
 
-    if (refs.cond)  refs.cond.setOpciones(tripOpciones);
-    if (refs.cond2) refs.cond2.setOpciones(tripOpciones);
+    const tripOpcionesGrupo = mapTripulantesAOpciones(getConductoresDelEmpleador(getEmpleadorDeGrupo(idx)));
+    if (refs.cond)  refs.cond.setOpciones(tripOpcionesGrupo);
+    if (refs.cond2) refs.cond2.setOpciones(tripOpcionesGrupo);
 
     (refs.paradas || []).forEach(p => p.dir.setOpciones(dirOpciones));
 

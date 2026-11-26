@@ -1,5 +1,68 @@
 // componentes.js — Componentes UI reutilizables compartidos entre viajes.js y viajes_meli.js
 
+// ── Etiqueta de Ingreso forzada por proveedor (acordado con Comercial) ──
+// Express Linea y Autotransportes Andesmar S.A. tienen siempre la misma
+// etiqueta de ingreso en Drivin — no hace falta que el usuario la busque a
+// mano en el multiselect. Se busca el nombre EXACTO entre las etiquetas ya
+// cargadas para ese proveedor en Esquemas-Ingresos (nunca un texto fijo a
+// ciegas, por si cambia en Drivin), priorizando la variante (ej. "TRF")
+// cuando la Ruta Maestra elegida la menciona.
+const ETIQUETA_INGRESO_FORZADA_POR_PROVEEDOR = [
+  { proveedor: 'EXPRESS LINEA',            basica: 'EXPRESSLINEA', variante: 'TRF' },
+  { proveedor: 'AUTOTRANSPORTES ANDESMAR', basica: 'EXPRESS03' }
+];
+
+function esProveedorConEtiquetaIngresoForzada(proveedorNombre) {
+  const prov = String(proveedorNombre || '').trim().toUpperCase();
+  if (!prov) return false;
+  return ETIQUETA_INGRESO_FORZADA_POR_PROVEEDOR.some(r => prov.indexOf(r.proveedor) !== -1);
+}
+
+function buscarEtiquetaIngresoForzada(proveedorNombre, rutaMaestraTexto, nombresDisponibles) {
+  const prov = String(proveedorNombre || '').trim().toUpperCase();
+  if (!prov) return null;
+  const regla = ETIQUETA_INGRESO_FORZADA_POR_PROVEEDOR.find(r => prov.indexOf(r.proveedor) !== -1);
+  if (!regla) return null;
+
+  const ruta   = String(rutaMaestraTexto || '').trim().toUpperCase();
+  const esTrf  = regla.variante && ruta.indexOf(regla.variante) !== -1;
+
+  if (esTrf) {
+    const conVariante = nombresDisponibles.find(n => String(n).toUpperCase().indexOf(regla.variante) !== -1);
+    if (conVariante) return conVariante;
+  }
+
+  const exacta = nombresDisponibles.find(n => String(n).toUpperCase() === regla.basica);
+  if (exacta) return exacta;
+
+  return nombresDisponibles.find(n => String(n).toUpperCase().indexOf(regla.basica) !== -1) || null;
+}
+
+// ── Conductores filtrados por empleador del vehículo (Driv.in permite ──
+// ── mezclar, pero para liquidar después no corresponde) ──────────────────
+
+function getConductoresDelEmpleador(empleadorNombre) {
+  const todos = window.DATOS.tripulantes || [];
+  if (!empleadorNombre) return todos;
+
+  const norm = String(empleadorNombre).trim().toLowerCase();
+  const delEmpleador = todos.filter(t => String(t.employer_name || '').trim().toLowerCase() === norm);
+
+  // Si ningún conductor sincronizado tiene ese empleador cargado (dato
+  // incompleto en Driv.in), no bloqueamos la carga — mostramos todos, igual
+  // que se hacía antes de este filtro.
+  return delEmpleador.length ? delEmpleador : todos;
+}
+
+function mapTripulantesAOpciones(lista) {
+  return (lista || []).map(t => ({
+    value: t.nombre_completo,
+    labelCorto: t.nombre_completo,
+    label: t.nombre_completo + ' — ' + t.email,
+    extra: { nombre: t.nombre_completo, email: t.email }
+  }));
+}
+
 // ── Estado de vigencia de tarifa (3 estados) ──
 
 function getEstadoTarifa(outputTag, outputTag2) {

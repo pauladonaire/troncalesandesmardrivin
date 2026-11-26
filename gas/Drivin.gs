@@ -90,7 +90,8 @@ function syncTripulantes() {
       u.dni             || '',
       u.role_name       || '',
       u.is_active != null ? String(u.is_active) : '',
-      Array.isArray(u.tags) ? u.tags.join(',') : (u.tags || '')
+      Array.isArray(u.tags) ? u.tags.join(',') : (u.tags || ''),
+      u.employer_name   || '' // [10] mismo campo que ya se usa para vehículos (syncFlota) — ver TEST_inspeccionarUsuarioDrivin si viniera vacío
     ];
   });
 
@@ -99,6 +100,26 @@ function syncTripulantes() {
   if (rows.length > 0) sheetsWrite_(cfg.id, cfg.tab + '!A2', rows);
   invalidarCacheDatosMaestros();
   return { ok: true, count: rows.length };
+}
+
+/**
+ * Diagnóstico manual: muestra el JSON crudo que devuelve Driv.in para los
+ * primeros conductores — para confirmar el nombre exacto del campo de
+ * empleador (se asume "employer_name", igual que en /vehicles, pero Driv.in
+ * podría usar otro nombre para /users). Correr desde el editor
+ * (▶ Ejecutar, con "TEST_inspeccionarUsuarioDrivin" seleccionada) si
+ * después de sincronizar la columna employer_name de TripulantesTroncales
+ * queda vacía para conductores que en Driv.in sí tienen empleador cargado.
+ */
+function TEST_inspeccionarUsuarioDrivin() {
+  var CANTIDAD = 3; // ← cambiar si hace falta ver más registros
+  var data = drivinGet_('/users?role_name=driver');
+  var lista = Array.isArray(data) ? data : [];
+  console.log(lista.length + ' conductores recibidos de Driv.in. Mostrando los primeros ' + CANTIDAD + ':');
+  lista.slice(0, CANTIDAD).forEach(function(u, i) {
+    console.log('--- Conductor ' + (i + 1) + ' ---');
+    console.log(JSON.stringify(u, null, 2));
+  });
 }
 
 // ─── Sincronización de Flota ─────────────────────────────────────────────────
