@@ -249,17 +249,29 @@ function enviarAlertaPreventivaTarifario_(grupo) {
   var fechaDisplay = Utilities.formatDate(grupo.items[0].fechaVencObj, ALERTAS_TARIFARIO_TIMEZONE, 'dd/MM/yyyy');
   var asunto = '[AVISO VENCIMIENTO TARIFARIO - 15 DÍAS] ' + grupo.schemaName + ' - Vence el ' + fechaDisplay;
 
-  var cuerpo =
-    '<p>Hola,</p>' +
-    '<p>En <strong>' + DIAS_AVISO_PREVIO + ' días</strong> (' + fechaDisplay + ') vence la vigencia del tarifario de ' +
+  var kpiBox =
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 16px 0;">' +
+      '<tr><td style="background-color:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:14px;text-align:center;">' +
+        '<span style="display:block;font-size:22px;font-weight:bold;color:#c2410c;">' + DIAS_AVISO_PREVIO + ' días</span>' +
+        '<span style="display:block;font-size:11px;font-weight:bold;color:#9a3412;text-transform:uppercase;margin-top:2px;letter-spacing:0.5px;">Para el vencimiento (' + fechaDisplay + ')</span>' +
+      '</td></tr>' +
+    '</table>';
+
+  var contenido =
+    '<p style="margin:0 0 12px 0;">Hola,</p>' +
+    '<p style="margin:0 0 16px 0;">En <strong>' + DIAS_AVISO_PREVIO + ' días</strong> vence la vigencia del tarifario de ' +
     '<strong>' + escaparHtmlTarifario_(grupo.schemaName) + '</strong> para ' + grupo.items.length + ' concepto(s)/ruta(s) en Drivin.</p>' +
-    '<p>Por favor, antes de esa fecha:</p>' +
-    '<ul>' +
-      '<li>Actualizar la vigencia/tarifa en Drivin si el tarifario sigue activo, o</li>' +
-      '<li>Si ya no corresponde renovarlo, marcar <strong>DESACTIVADO</strong> en la columna <code>output_tag3</code> de la fila correspondiente en Esquemas-Ingresos, para que no se vuelva a generar esta alerta.</li>' +
-    '</ul>' +
-    construirTablaConceptosTarifario_(grupo.items) +
-    '<p style="color:#888;font-size:12px;margin-top:16px;">Aviso automático generado por Troncales.</p>';
+    kpiBox +
+    '<div style="background-color:#f4f8fb;border-left:4px solid #0088CE;padding:16px;border-radius:0 6px 6px 0;margin-bottom:20px;">' +
+      '<p style="margin:0 0 10px 0;font-size:14px;font-weight:bold;color:#003B7A;">Antes de esa fecha:</p>' +
+      '<ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.6;color:#334155;">' +
+        '<li style="margin-bottom:6px;">Actualizar la vigencia/tarifa en Drivin si el tarifario sigue activo, o</li>' +
+        '<li style="margin-bottom:0;">Si ya no corresponde renovarlo, marcar <strong>DESACTIVADO</strong> en la columna <code>output_tag3</code> de la fila correspondiente en Esquemas-Ingresos, para que no se vuelva a generar esta alerta.</li>' +
+      '</ul>' +
+    '</div>' +
+    construirTablaConceptosTarifario_(grupo.items);
+
+  var cuerpo = plantillaEmailTarifario_('AVISO DE VENCIMIENTO · 15 DÍAS', grupo.schemaName, contenido);
 
   var destinatarios = ALERTAS_TARIFARIO_EMAILS_COMERCIAL;
   MailApp.sendEmail({ to: destinatarios.join(','), subject: asunto, htmlBody: cuerpo });
@@ -271,41 +283,89 @@ function enviarAlertaCriticaTarifario_(grupo) {
   var etiquetaContingencia = grupo.schemaName + ' - Tarifario vencido';
   var asunto = '[URGENTE - TARIFARIO VENCIDO HOY] Crear etiqueta "' + etiquetaContingencia + '"';
 
-  var cuerpo =
-    '<p>Hola,</p>' +
-    '<p>Hoy (' + fechaDisplay + ') venció la vigencia del tarifario de <strong>' + escaparHtmlTarifario_(grupo.schemaName) + '</strong> ' +
+  var kpiBox =
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 16px 0;">' +
+      '<tr><td style="background-color:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:14px;text-align:center;">' +
+        '<span style="display:block;font-size:22px;font-weight:bold;color:#b91c1c;">VENCIDO HOY</span>' +
+        '<span style="display:block;font-size:11px;font-weight:bold;color:#991b1b;text-transform:uppercase;margin-top:2px;letter-spacing:0.5px;">' + fechaDisplay + '</span>' +
+      '</td></tr>' +
+    '</table>';
+
+  var contenido =
+    '<p style="margin:0 0 12px 0;">Hola,</p>' +
+    '<p style="margin:0 0 16px 0;">Hoy venció la vigencia del tarifario de <strong>' + escaparHtmlTarifario_(grupo.schemaName) + '</strong> ' +
     'para ' + grupo.items.length + ' concepto(s)/ruta(s), y no fue actualizado ni marcado como <code>DESACTIVADO</code> en Esquemas-Ingresos.</p>' +
-    '<p><strong>Acción requerida (Paula):</strong> dar de alta en Drivin, a la brevedad, la etiqueta de contingencia:</p>' +
-    '<p style="font-size:16px;"><code>' + escaparHtmlTarifario_(etiquetaContingencia) + '</code></p>' +
-    '<p>Esto permite cargar los viajes de este cliente en tiempo real antes de la salida, sin recurrir a la carga diferida con tarifas vencidas. Facturación/Comercial deben revisar luego los viajes imputados bajo esta etiqueta y reasignarlos a la etiqueta definitiva una vez regularizada la tarifa.</p>' +
-    construirTablaConceptosTarifario_(grupo.items) +
-    '<p style="color:#888;font-size:12px;margin-top:16px;">Aviso automático generado por Troncales.</p>';
+    kpiBox +
+    '<div style="background-color:#fef2f2;border-left:4px solid #b91c1c;padding:16px;border-radius:0 6px 6px 0;margin-bottom:20px;">' +
+      '<p style="margin:0 0 10px 0;font-size:14px;font-weight:bold;color:#991b1b;">Acción requerida (Paula):</p>' +
+      '<p style="margin:0 0 10px 0;font-size:13px;color:#334155;">Dar de alta en Drivin, a la brevedad, la etiqueta de contingencia:</p>' +
+      '<p style="margin:0;font-size:16px;font-weight:bold;color:#003B7A;">' + escaparHtmlTarifario_(etiquetaContingencia) + '</p>' +
+    '</div>' +
+    '<p style="margin:0 0 20px 0;font-size:13px;color:#334155;">Esto permite cargar los viajes de este cliente en tiempo real antes de la salida, sin recurrir a la carga diferida con tarifas vencidas. Facturación/Comercial deben revisar luego los viajes imputados bajo esta etiqueta y reasignarlos a la etiqueta definitiva una vez regularizada la tarifa.</p>' +
+    construirTablaConceptosTarifario_(grupo.items);
+
+  var cuerpo = plantillaEmailTarifario_('TARIFARIO VENCIDO · ACCIÓN INMEDIATA', grupo.schemaName, contenido);
 
   var destinatarios = [ALERTAS_TARIFARIO_EMAIL_PAULA].concat(ALERTAS_TARIFARIO_EMAILS_COMERCIAL);
   MailApp.sendEmail({ to: destinatarios.join(','), subject: asunto, htmlBody: cuerpo });
   registrarLogAlertaTarifario_('CRITICA', grupo, destinatarios);
 }
 
+// Plantilla visual compartida (colores/tipografía Andesmar Cargas — azul
+// #003B7A y celeste #0088CE) para los mails de este módulo. Sin logo ni
+// botón de link: solo formato institucional.
+function plantillaEmailTarifario_(etiquetaBanner, tituloBanner, contenidoHtml) {
+  return '' +
+  '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f0f4f8;padding:20px 10px;font-family:Arial,Helvetica,sans-serif;color:#1f2937;">' +
+    '<tr><td align="center">' +
+      '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:640px;background-color:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #d9e2ec;">' +
+
+        '<tr><td style="background-color:#ffffff;padding:16px 24px;border-bottom:3px solid #0088CE;">' +
+          '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr>' +
+            '<td align="left" valign="middle" style="font-family:Arial,sans-serif;font-size:16px;font-weight:bold;color:#003B7A;">ANDESMAR CARGAS</td>' +
+            '<td align="right" valign="middle" style="font-size:11px;font-weight:bold;color:#0088CE;text-transform:uppercase;letter-spacing:0.5px;">Operaciones · Tarifarios</td>' +
+          '</tr></table>' +
+        '</td></tr>' +
+
+        '<tr><td style="background-color:#003B7A;padding:20px 24px;color:#ffffff;">' +
+          '<p style="margin:0;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#7CC4FA;">' + escaparHtmlTarifario_(etiquetaBanner) + '</p>' +
+          '<h1 style="margin:6px 0 0 0;font-size:20px;font-weight:bold;color:#ffffff;">' + escaparHtmlTarifario_(tituloBanner) + '</h1>' +
+        '</td></tr>' +
+
+        '<tr><td style="padding:24px;font-size:14px;line-height:1.5;color:#334155;">' + contenidoHtml + '</td></tr>' +
+
+        '<tr><td style="background-color:#003B7A;padding:14px 24px;font-size:12px;color:#cbd5e1;text-align:center;">' +
+          'Aviso automático generado por Troncales.' +
+        '</td></tr>' +
+
+      '</table>' +
+    '</td></tr>' +
+  '</table>';
+}
+
 function construirTablaConceptosTarifario_(items) {
-  var filas = items.map(function(it) {
-    return '<tr>' +
-      '<td style="padding:6px 10px;border:1px solid #ddd;">'   + escaparHtmlTarifario_(it.conceptoId)        + '</td>' +
-      '<td style="padding:6px 10px;border:1px solid #ddd;">'   + escaparHtmlTarifario_(it.conceptoNombre)    + '</td>' +
-      '<td style="padding:6px 10px;border:1px solid #ddd;">'   + escaparHtmlTarifario_(it.etiqueta)          + '</td>' +
-      '<td style="padding:6px 10px;border:1px solid #ddd;text-align:right;">' + escaparHtmlTarifario_(it.costo) + '</td>' +
-      '<td style="padding:6px 10px;border:1px solid #ddd;">'   + escaparHtmlTarifario_(it.vigenciaDesde)     + '</td>' +
-      '<td style="padding:6px 10px;border:1px solid #ddd;">'   + escaparHtmlTarifario_(it.vigenciaHasta)     + '</td>' +
+  var filas = items.map(function(it, i) {
+    var bg = (i % 2 === 1) ? ' style="background-color:#f8fafc;"' : '';
+    return '<tr' + bg + '>' +
+      '<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">' + escaparHtmlTarifario_(it.conceptoId) + '</td>' +
+      '<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;font-weight:bold;color:#003B7A;">' + escaparHtmlTarifario_(it.conceptoNombre) + '</td>' +
+      '<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">' + escaparHtmlTarifario_(it.etiqueta) + '</td>' +
+      '<td align="right" style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">' + escaparHtmlTarifario_(it.costo) + '</td>' +
+      '<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">' + escaparHtmlTarifario_(it.vigenciaDesde) + '</td>' +
+      '<td style="padding:10px 12px;border-bottom:1px solid #e2e8f0;">' + escaparHtmlTarifario_(it.vigenciaHasta) + '</td>' +
     '</tr>';
   }).join('');
 
-  return '<table style="border-collapse:collapse;width:100%;font-family:Arial,sans-serif;font-size:13px;">' +
-    '<thead><tr style="background:#f0f0f0;">' +
-      '<th style="padding:6px 10px;border:1px solid #ddd;text-align:left;">ID Concepto</th>' +
-      '<th style="padding:6px 10px;border:1px solid #ddd;text-align:left;">Ruta / Concepto</th>' +
-      '<th style="padding:6px 10px;border:1px solid #ddd;text-align:left;">Etiqueta (Drivin)</th>' +
-      '<th style="padding:6px 10px;border:1px solid #ddd;text-align:right;">Tarifa</th>' +
-      '<th style="padding:6px 10px;border:1px solid #ddd;text-align:left;">Vigencia Desde</th>' +
-      '<th style="padding:6px 10px;border:1px solid #ddd;text-align:left;">Vence</th>' +
+  var thStyle = 'padding:10px 12px;background-color:#003B7A;border-bottom:2px solid #002855;color:#ffffff;';
+
+  return '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="border-collapse:collapse;font-size:13px;border:1px solid #d9e2ec;">' +
+    '<thead><tr>' +
+      '<th align="left"  style="' + thStyle + '">ID Concepto</th>' +
+      '<th align="left"  style="' + thStyle + '">Ruta / Concepto</th>' +
+      '<th align="left"  style="' + thStyle + '">Etiqueta (Drivin)</th>' +
+      '<th align="right" style="' + thStyle + '">Tarifa</th>' +
+      '<th align="left"  style="' + thStyle + '">Vigencia Desde</th>' +
+      '<th align="left"  style="' + thStyle + '">Vence</th>' +
     '</tr></thead><tbody>' + filas + '</tbody></table>';
 }
 
