@@ -118,6 +118,122 @@ function TEST_revisarVencimientosTarifarios() {
   return grupos;
 }
 
+/**
+ * Diagnóstico manual: foto general de cómo están HOY los tarifarios de
+ * Esquemas-Ingresos — no solo los que vencen en exactamente 15 días o
+ * exactamente hoy (eso lo muestra TEST_revisarVencimientosTarifarios), sino
+ * un panorama completo: cuántos ya vencieron, cuántos vencen pronto,
+ * cuántos están vigentes, y cuántas filas se excluyeron y por qué. Agrupa
+ * por cliente (schema_id), no por fila. Correr desde el editor
+ * (▶ Ejecutar, con "TEST_estadoGeneralTarifarios" seleccionada).
+ */
+function TEST_estadoGeneralTarifarios() {
+  var rows = sheetsRead_(ALERTAS_TARIFARIO_SHEET_ID, ALERTAS_TARIFARIO_TAB + '!A:AA');
+  if (rows.length < 2) { console.log('Esquemas-Ingresos vacío.'); return; }
+
+  var headers = rows[0];
+  function idx(nombreCol) { return headers.indexOf(nombreCol); }
+  var iSchemaId   = idx('schema_id');
+  var iSchemaName = idx('schema_name');
+  var iTipo       = idx('cost_schema_type');
+  var iConceptoNm = idx('cost_concept_name');
+  var iTagHasta   = idx('output_tag2');
+  var iTag3       = idx('output_tag3');
+  var iEtiqueta   = idx('cost_allocation_tags');
+
+  var hoy = hoyMedianocheTarifario_();
+
+  var excluidosNoRevenue       = 0;
+  var excluidosDesactivado     = 0;
+  var excluidosSinTarifaNoUsar = 0;
+  var sinFechaReconocible      = 0;
+
+  var baldes = { vencidos: {}, vence_0_15: {}, vence_16_30: {}, vigentes_lejanos: {} };
+
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+
+    var tipo = String(row[iTipo] || '').trim().toLowerCase();
+    if (tipo !== 'revenue') { excluidosNoRevenue++; continue; }
+
+    var tag3 = String(row[iTag3] || '').trim().toUpperCase();
+    if (tag3.indexOf('DESACTIVADO') !== -1) { excluidosDesactivado++; continue; }
+
+    var conceptoNombre = String(row[iConceptoNm] || '');
+    var etiqueta = String(row[iEtiqueta] || '');
+    if (/SINTARIFA|NOUSAR/i.test(conceptoNombre) || /SINTARIFA|NOUSAR/i.test(etiqueta)) { excluidosSinTarifaNoUsar++; continue; }
+
+    var fechaVenc = parsearFechaVencimientoTarifario_(row[iTagHasta]);
+    if (!fechaVenc) { sinFechaReconocible++; continue; }
+
+    var dias       = diasRestantesTarifario_(fechaVenc, hoy);
+    var schemaId   = String(row[iSchemaId]   || '');
+    var schemaName = String(row[iSchemaName] || '');
+
+    var balde;
+    if (dias < 0)        balde = 'vencidos';
+    else if (dias <= 15) balde = 'vence_0_15';
+    else if (dias <= 30) balde = 'vence_16_30';
+    else                 balde = 'vigentes_lejanos';
+
+    if (!baldes[balde][schemaId]) baldes[balde][schemaId] = { schemaName: schemaName, count: 0 };
+    baldes[balde][schemaId].count++;
+  }
+
+  function resumen(balde, titulo) {
+    var ids = Object.keys(baldes[balde]);
+    var totalConceptos = ids.reduce(function(acc, id) { return acc + baldes[balde][id].count; }, 0);
+    console.log(titulo + ': ' + ids.length + ' cliente(s), ' + totalConceptos + ' concepto(s) en total.');
+    ids.forEach(function(id) {
+      var c = baldes[balde][id];
+      console.log('   - ' + c.schemaName + ' (schema_id=' + id + '): ' + c.count + ' concepto(s)');
+    });
+  }
+
+  console.log('=== Estado general de tarifarios — ' + Utilities.formatDate(new Date(), ALERTAS_TARIFARIO_TIMEZONE, 'dd/MM/yyyy HH:mm') + ' ===');
+  resumen('vencidos',         'YA VENCIDOS');
+  resumen('vence_0_15',       'Vencen en los próximos 15 días');
+  resumen('vence_16_30',      'Vencen entre 16 y 30 días');
+  resumen('vigentes_lejanos', 'Vigentes (vencen en más de 30 días)');
+  console.log('--- Excluidos del relevamiento ---');
+  console.log('No son "revenue": ' + excluidosNoRevenue);
+  console.log('Marcados DESACTIVADO: ' + excluidosDesactivado);
+  console.log('SINTARIFA/NOUSAR: ' + excluidosSinTarifaNoUsar);
+  console.log('Sin fecha de vencimiento reconocible: ' + sinFechaReconocible);
+}
+
+/**
+ * Diagnóstico manual: manda a tu propio email (ALERTAS_TARIFARIO_EMAIL_PAULA)
+ * un ejemplo de cada tipo de alerta (preventiva y crítica) con datos de
+ * prueba — para ver el diseño real en la bandeja de entrada sin depender de
+ * que haya un tarifario real venciendo justo hoy o en 15 días. NO toca el
+ * log de envíos (Log-Alertas-Vencimientos) ni manda nada a Comercial — se
+ * puede correr las veces que haga falta. Correr desde el editor
+ * (▶ Ejecutar, con "TEST_enviarMailesDePrueba" seleccionada).
+ */
+function TEST_enviarMailesDePrueba() {
+  var fechaPrueba = new Date();
+  var fechaISO    = Utilities.formatDate(fechaPrueba, ALERTAS_TARIFARIO_TIMEZONE, 'yyyy-MM-dd');
+
+  var grupoPrueba = {
+    schemaId:         'PRUEBA',
+    schemaName:       'CLIENTE DE PRUEBA (no es real)',
+    fechaVencimiento: fechaISO,
+    items: [
+      { conceptoId: '999', conceptoNombre: 'MENDOZA - BUENOS AIRES (ejemplo)', etiqueta: 'ETIQUETA-EJEMPLO', costo: 123456.78, vigenciaDesde: '2026-01-01', vigenciaHasta: fechaISO, fechaVencObj: fechaPrueba },
+      { conceptoId: '998', conceptoNombre: 'SAN LUIS - MENDOZA (ejemplo)',     etiqueta: 'ETIQUETA-EJEMPLO', costo: 98765.43,  vigenciaDesde: '2026-01-01', vigenciaHasta: fechaISO, fechaVencObj: fechaPrueba }
+    ]
+  };
+
+  var preventiva = construirAlertaPreventivaTarifario_(grupoPrueba);
+  var critica    = construirAlertaCriticaTarifario_(grupoPrueba);
+
+  MailApp.sendEmail({ to: ALERTAS_TARIFARIO_EMAIL_PAULA, subject: '[PRUEBA] ' + preventiva.asunto, htmlBody: preventiva.cuerpo });
+  MailApp.sendEmail({ to: ALERTAS_TARIFARIO_EMAIL_PAULA, subject: '[PRUEBA] ' + critica.asunto,    htmlBody: critica.cuerpo });
+
+  console.log('2 mails de prueba (preventiva + crítica) enviados a ' + ALERTAS_TARIFARIO_EMAIL_PAULA + '. No se tocó el log de envíos ni se mandó nada a Comercial.');
+}
+
 // ── Relevamiento y filtrado ───────────────────────────────────────────────
 
 /**
@@ -246,6 +362,14 @@ function diasRestantesTarifario_(fechaVencimiento, hoy) {
 // ── Envío de alertas ──────────────────────────────────────────────────────
 
 function enviarAlertaPreventivaTarifario_(grupo) {
+  var email = construirAlertaPreventivaTarifario_(grupo);
+  var destinatarios = ALERTAS_TARIFARIO_EMAILS_COMERCIAL;
+  MailApp.sendEmail({ to: destinatarios.join(','), subject: email.asunto, htmlBody: email.cuerpo });
+  registrarLogAlertaTarifario_('PREVENTIVA', grupo, destinatarios);
+}
+
+/** Arma asunto+cuerpo de la alerta preventiva SIN enviar nada — separado para poder probarlo (ver TEST_enviarMailesDePrueba). */
+function construirAlertaPreventivaTarifario_(grupo) {
   var fechaDisplay = Utilities.formatDate(grupo.items[0].fechaVencObj, ALERTAS_TARIFARIO_TIMEZONE, 'dd/MM/yyyy');
   var asunto = '[AVISO VENCIMIENTO TARIFARIO - 15 DÍAS] ' + grupo.schemaName + ' - Vence el ' + fechaDisplay;
 
@@ -272,13 +396,18 @@ function enviarAlertaPreventivaTarifario_(grupo) {
     construirTablaConceptosTarifario_(grupo.items);
 
   var cuerpo = plantillaEmailTarifario_('AVISO DE VENCIMIENTO · 15 DÍAS', grupo.schemaName, contenido);
-
-  var destinatarios = ALERTAS_TARIFARIO_EMAILS_COMERCIAL;
-  MailApp.sendEmail({ to: destinatarios.join(','), subject: asunto, htmlBody: cuerpo });
-  registrarLogAlertaTarifario_('PREVENTIVA', grupo, destinatarios);
+  return { asunto: asunto, cuerpo: cuerpo };
 }
 
 function enviarAlertaCriticaTarifario_(grupo) {
+  var email = construirAlertaCriticaTarifario_(grupo);
+  var destinatarios = [ALERTAS_TARIFARIO_EMAIL_PAULA].concat(ALERTAS_TARIFARIO_EMAILS_COMERCIAL);
+  MailApp.sendEmail({ to: destinatarios.join(','), subject: email.asunto, htmlBody: email.cuerpo });
+  registrarLogAlertaTarifario_('CRITICA', grupo, destinatarios);
+}
+
+/** Arma asunto+cuerpo de la alerta crítica SIN enviar nada — separado para poder probarlo (ver TEST_enviarMailesDePrueba). */
+function construirAlertaCriticaTarifario_(grupo) {
   var fechaDisplay = Utilities.formatDate(grupo.items[0].fechaVencObj, ALERTAS_TARIFARIO_TIMEZONE, 'dd/MM/yyyy');
   var etiquetaContingencia = grupo.schemaName + ' - Tarifario vencido';
   var asunto = '[URGENTE - TARIFARIO VENCIDO HOY] Crear etiqueta "' + etiquetaContingencia + '"';
@@ -305,10 +434,7 @@ function enviarAlertaCriticaTarifario_(grupo) {
     construirTablaConceptosTarifario_(grupo.items);
 
   var cuerpo = plantillaEmailTarifario_('TARIFARIO VENCIDO · ACCIÓN INMEDIATA', grupo.schemaName, contenido);
-
-  var destinatarios = [ALERTAS_TARIFARIO_EMAIL_PAULA].concat(ALERTAS_TARIFARIO_EMAILS_COMERCIAL);
-  MailApp.sendEmail({ to: destinatarios.join(','), subject: asunto, htmlBody: cuerpo });
-  registrarLogAlertaTarifario_('CRITICA', grupo, destinatarios);
+  return { asunto: asunto, cuerpo: cuerpo };
 }
 
 // Plantilla visual compartida (colores/tipografía Andesmar Cargas — azul
