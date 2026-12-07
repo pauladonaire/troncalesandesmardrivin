@@ -353,6 +353,39 @@ function TEST_buscarConceptoEnDrivin() {
   });
 }
 
+/**
+ * Diagnóstico manual: busca un cost_concept_id puntual directamente en las
+ * hojas Esquemas-Costos y Esquemas-Ingresos — exactamente lo mismo que lee
+ * la pantalla (vía sheetsRead_), sin pasar por caché del navegador ni de
+ * GAS. Sirve para confirmar si lo que ya está guardado en la hoja (después
+ * de sincronizar) realmente tiene la fila, o si el problema es que nunca
+ * llegó a escribirse ahí. También informa cuántas filas tiene cada hoja en
+ * total. Correr desde el editor (▶ Ejecutar, con
+ * "TEST_buscarConceptoEnHoja" seleccionada).
+ */
+function TEST_buscarConceptoEnHoja() {
+  var CONCEPT_ID = '4287558'; // ← cambiar por el cost_concept_id a buscar
+
+  var cfg = CONFIG.SHEETS.OTROS_DATOS;
+  [
+    { tab: cfg.tabs.ESQUEMAS_COSTOS,   nombre: 'Esquemas-Costos' },
+    { tab: cfg.tabs.ESQUEMAS_INGRESOS, nombre: 'Esquemas-Ingresos' }
+  ].forEach(function(hoja) {
+    var rows = sheetsRead_(cfg.id, hoja.tab + '!A:AE');
+    if (rows.length < 2) { console.log(hoja.nombre + ': vacía.'); return; }
+
+    var headers = rows[0];
+    var iConceptoId = headers.indexOf('cost_concept_id');
+    var encontrada  = null;
+    for (var i = 1; i < rows.length; i++) {
+      if (String(rows[i][iConceptoId] || '') === CONCEPT_ID) { encontrada = rows[i]; break; }
+    }
+
+    console.log(hoja.nombre + ': ' + (rows.length - 1) + ' fila(s) de datos en total.');
+    console.log(hoja.nombre + ' — concepto ' + CONCEPT_ID + ': ' + (encontrada ? JSON.stringify(encontrada) : 'NO está en esta hoja'));
+  });
+}
+
 // ─── Crear Plan en Driv.in ───────────────────────────────────────────────────
 
 /**
