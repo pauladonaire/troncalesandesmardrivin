@@ -9,7 +9,7 @@
 // cuando la Ruta Maestra elegida la menciona.
 const ETIQUETA_INGRESO_FORZADA_POR_PROVEEDOR = [
   { proveedor: 'EXPRESS LINEA',            basica: 'EXPRESSLINEA', variante: 'TRF' },
-  { proveedor: 'AUTOTRANSPORTES ANDESMAR', basica: 'EXPRESS03' }
+  { proveedor: 'AUTOTRANSPORTES ANDESMAR', basica: '03EXPRESS' }
 ];
 
 function esProveedorConEtiquetaIngresoForzada(proveedorNombre) {
@@ -59,7 +59,7 @@ function mapTripulantesAOpciones(lista) {
     value: t.nombre_completo,
     labelCorto: t.nombre_completo,
     label: t.nombre_completo + ' — ' + t.email,
-    extra: { nombre: t.nombre_completo, email: t.email }
+    extra: { nombre: t.nombre_completo, email: t.email, employer: t.employer_name || '' }
   }));
 }
 
@@ -83,7 +83,7 @@ function getEstadoTarifa(outputTag, outputTag2) {
 
 // ── Dropdown Simple (selección única con búsqueda, panel en body) ──
 
-function crearDropdownSimple({ opciones = [], placeholder = 'Seleccionar...', mensajeVacio = 'Sin opciones disponibles', onChange = () => {}, deshabilitadosFn = null }) {
+function crearDropdownSimple({ opciones = [], placeholder = 'Seleccionar...', mensajeVacio = 'Sin opciones disponibles', onChange = () => {}, deshabilitadosFn = null, validarSeleccion = null }) {
 
   let opcionesActuales    = opciones.slice();
   let valorSeleccionado   = '';
@@ -143,6 +143,7 @@ function crearDropdownSimple({ opciones = [], placeholder = 'Seleccionar...', me
       } else {
         item.addEventListener('mousedown', e => {
           e.preventDefault();
+          if (validarSeleccion && !validarSeleccion(opcion)) return;
           valorSeleccionado  = opcion.value;
           labelSeleccionado  = opcion.labelCorto || opcion.label;
           opcionSeleccionada = opcion;

@@ -299,6 +299,7 @@ function crearFila(idx) {
     placeholder:      'Buscar conductor... *',
     mensajeVacio:     'No hay conductores disponibles',
     deshabilitadosFn: () => getConductoresYaUsados(idx, 'conductor'),
+    validarSeleccion: (opcion) => validarConductorDelEmpleador(idx, opcion),
     onChange: () => {}
   });
 
@@ -307,6 +308,7 @@ function crearFila(idx) {
     placeholder:      '2do conductor...',
     mensajeVacio:     'No hay conductores disponibles',
     deshabilitadosFn: () => getConductoresYaUsados(idx, 'segundoConductor'),
+    validarSeleccion: (opcion) => validarConductorDelEmpleador(idx, opcion),
     onChange: () => {}
   });
 
@@ -637,22 +639,40 @@ function onVehiculoChange(idx, code) {
 // conductores a los que tienen el mismo empleador que el vehículo elegido.
 // Si ningún conductor sincronizado tiene ese dato cargado, no se bloquea:
 // se muestran todos (ver getConductoresDelEmpleador en componentes.js).
+//
+// Importante: solo se resetea un conductor que YA era válido (existe en
+// Driv.in) y quedó afuera del nuevo filtro de empleador. Un valor crudo
+// importado del Excel que nunca matcheó un conductor real NO se toca acá
+// — debe seguir visible en naranja para poder corregirlo a mano.
 function actualizarConductoresDisponibles(idx) {
   const refs = filaRefs[idx];
   if (!refs) return;
   const empleador = getEmpleadorDeFila(idx);
   const opciones  = mapTripulantesAOpciones(getConductoresDelEmpleador(empleador));
+  const esConductorSincronizado = (nombre) => (window.DATOS.tripulantes || []).some(t => t.nombre_completo === nombre);
 
   if (refs.cond) {
     const prev = refs.cond.getValue();
     refs.cond.setOpciones(opciones);
-    if (prev && !opciones.some(o => o.value === prev)) refs.cond.reset();
+    if (prev && esConductorSincronizado(prev) && !opciones.some(o => o.value === prev)) refs.cond.reset();
   }
   if (refs.cond2) {
     const prev2 = refs.cond2.getValue();
     refs.cond2.setOpciones(opciones);
-    if (prev2 && !opciones.some(o => o.value === prev2)) refs.cond2.reset();
+    if (prev2 && esConductorSincronizado(prev2) && !opciones.some(o => o.value === prev2)) refs.cond2.reset();
   }
+}
+
+// Bloquea la selección manual de un conductor que no pertenece al empleador
+// del vehículo de la fila (solo cuando ambos datos están disponibles).
+function validarConductorDelEmpleador(idx, opcion) {
+  const empVehiculo   = getEmpleadorDeFila(idx);
+  const empConductor  = opcion?.extra?.employer || '';
+  if (empVehiculo && empConductor && empVehiculo.trim().toLowerCase() !== empConductor.trim().toLowerCase()) {
+    alert(`"${opcion.labelCorto || opcion.label}" pertenece a "${empConductor}", distinto del empleador del vehículo ("${empVehiculo}"). No se puede asignar.`);
+    return false;
+  }
+  return true;
 }
 
 function getEmpleadorDeVehiculo(code) {
