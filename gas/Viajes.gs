@@ -203,8 +203,14 @@ function leerTodosLosDatos_() {
 
   // Las 4 pestañas de OTROS_DATOS están en el mismo spreadsheet — se leen
   // juntas en una sola llamada (batchGet) en vez de 4 viajes de ida y vuelta.
+  // Esquemas-Costos/Ingresos van con rango de columna acotado ('!A:AE', 31
+  // columnas = el ancho real de sus encabezados) — sin esto, si la hoja
+  // queda con un grid sobredimensionado (ver sheetsRecortarFilas_ en
+  // ServiceAccount.gs), un rango sin límite pide muchas más celdas de las
+  // necesarias y puede terminar en 503/timeout de la API de Sheets.
   var otrosDatos    = sheetsBatchRead_(cfgOtr.id, [
-    cfgOtr.tabs.RUTAS, cfgOtr.tabs.ARRASTRES, cfgOtr.tabs.ESQUEMAS_COSTOS, cfgOtr.tabs.ESQUEMAS_INGRESOS
+    cfgOtr.tabs.RUTAS, cfgOtr.tabs.ARRASTRES,
+    cfgOtr.tabs.ESQUEMAS_COSTOS + '!A:AE', cfgOtr.tabs.ESQUEMAS_INGRESOS + '!A:AE'
   ]);
   const rowsRutas       = otrosDatos[0];
   const rowsArrastres   = otrosDatos[1];

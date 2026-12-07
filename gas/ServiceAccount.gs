@@ -137,6 +137,59 @@ function sheetsPrimeraHoja_(spreadsheetId) {
   return titulo;
 }
 
+/**
+ * Recorta una hoja a filasConDatos + 1 (encabezado), eliminando filas
+ * sobrantes del GRID (no del contenido — eso ya lo hace sheetsClear_). Un
+ * values.clear() vacía celdas pero no achica el tamaño del grid: con cada
+ * sync la hoja queda con miles de filas "vacías" pero igual asignadas, y
+ * una lectura sin límite de fila (ej. "Hoja!A:AE") termina pidiendo TODO
+ * ese grid sobredimensionado — eso fue lo que causó los 503/timeout leyendo
+ * Esquemas-Costos (19437 filas de grid, 2735 con datos reales: ~602.000
+ * celdas pedidas en vez de ~85.000). Se llama DESPUÉS de escribir los datos
+ * nuevos, así el grid queda ajustado para la próxima lectura. Si el grid ya
+ * es igual o más chico que filasConDatos, no hace nada.
+ */
+function sheetsRecortarFilas_(spreadsheetId, sheetTitle, filasConDatos) {
+  var token   = getServiceAccountToken_(['https://www.googleapis.com/auth/spreadsheets']);
+  var urlMeta = 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(spreadsheetId) +
+    '?fields=sheets.properties(sheetId,title,gridProperties.rowCount)';
+  var respMeta = UrlFetchApp.fetch(urlMeta, { headers: { Authorization: 'Bearer ' + token }, muteHttpExceptions: true });
+  var meta = JSON.parse(respMeta.getContentText());
+  if (meta.error) { console.warn('sheetsRecortarFilas_ (' + sheetTitle + '): ' + JSON.stringify(meta.error)); return; }
+
+  var hoja = (meta.sheets || []).find(function(s) { return s.properties.title === sheetTitle; });
+  if (!hoja) return;
+
+  var rowCountActual = hoja.properties.gridProperties.rowCount;
+  if (rowCountActual <= filasConDatos) return; // ya está ajustado — nada que recortar
+
+  var urlBatch  = 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(spreadsheetId) + ':batchUpdate';
+  var respBatch = UrlFetchApp.fetch(urlBatch, {
+    method:      'post',
+    contentType: 'application/json',
+    headers:     { Authorization: 'Bearer ' + token },
+    payload:     JSON.stringify({
+      requests: [{
+        deleteDimension: {
+          range: {
+            sheetId:    hoja.properties.sheetId,
+            dimension:  'ROWS',
+            startIndex: filasConDatos, // 0-indexed → fila (filasConDatos + 1) en adelante
+            endIndex:   rowCountActual
+          }
+        }
+      }]
+    }),
+    muteHttpExceptions: true
+  });
+  var dataBatch = JSON.parse(respBatch.getContentText());
+  if (dataBatch.error) {
+    console.warn('sheetsRecortarFilas_ (' + sheetTitle + '): ' + JSON.stringify(dataBatch.error));
+  } else {
+    console.log('sheetsRecortarFilas_: "' + sheetTitle + '" recortada de ' + rowCountActual + ' a ' + filasConDatos + ' filas.');
+  }
+}
+
 function sheetsWrite_(spreadsheetId, range, values) {
   const token = getServiceAccountToken_(['https://www.googleapis.com/auth/spreadsheets']);
   const url   = 'https://sheets.googleapis.com/v4/spreadsheets/'

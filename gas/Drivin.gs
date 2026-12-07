@@ -293,6 +293,14 @@ function syncEsquemas() {
   sheetsClear_(sheetId, tabIngresos + '!A:AE');
   sheetsWrite_(sheetId, tabIngresos + '!A1', [headers].concat(rowsIngreso));
 
+  // Recorta el grid al tamaño real de los datos — evita que, con el tiempo,
+  // la hoja quede con miles de filas vacías pero asignadas (values.clear()
+  // no achica el grid) y una lectura sin límite de fila termine pidiendo
+  // todo ese espacio de más, lo que puede causar 503/timeout de la API de
+  // Sheets (visto en Esquemas-Costos: 19437 filas de grid para 2735 con datos).
+  sheetsRecortarFilas_(sheetId, tabCostos,   rowsCosto.length   + 1);
+  sheetsRecortarFilas_(sheetId, tabIngresos, rowsIngreso.length + 1);
+
   invalidarCacheDatosMaestros();
   return { ok: true, count: rowsCosto.length + rowsIngreso.length, countCosto: rowsCosto.length, countIngreso: rowsIngreso.length };
 }
