@@ -53,17 +53,23 @@ function getServiceAccountToken_(scopes) {
 
 /**
  * Ejecuta una llamada a la API de Sheets reintentando si Google responde 429
- * (cuota de lecturas por minuto agotada). Espera el resto de la ventana de
- * un minuto antes de reintentar — reintentar rápido solo empeora el atasco.
- * Silencioso para el usuario: pasa dentro de una misma ejecución de GAS.
+ * (cuota de lecturas por minuto agotada) o 5xx (error transitorio del lado
+ * de Google, ej. 503 "The service is currently unavailable" — visto en
+ * lecturas grandes como Esquemas-Costos con ~19.000 filas). Espera antes de
+ * reintentar — reintentar rápido solo empeora el atasco. Silencioso para el
+ * usuario: pasa dentro de una misma ejecución de GAS.
  */
 function fetchSheetsConReintento429_(url, options) {
-  const ESPERAS_MS = [5000, 15000, 30000]; // hasta 3 reintentos, ventana de 1 min
+  const ESPERAS_MS = [5000, 15000, 30000]; // hasta 3 reintentos
   for (let intento = 0; intento <= ESPERAS_MS.length; intento++) {
-    const resp = UrlFetchApp.fetch(url, options);
-    const data = JSON.parse(resp.getContentText());
-    if (data.error && data.error.status === 'RESOURCE_EXHAUSTED' && intento < ESPERAS_MS.length) {
-      console.warn('Sheets 429 — reintentando en ' + ESPERAS_MS[intento] + 'ms (intento ' + (intento + 1) + ')');
+    const resp    = UrlFetchApp.fetch(url, options);
+    const status  = resp.getResponseCode();
+    const data    = JSON.parse(resp.getContentText());
+    const esCuota = data.error && data.error.status === 'RESOURCE_EXHAUSTED';
+    const esTransitorio = esCuota || status >= 500;
+    if (esTransitorio && intento < ESPERAS_MS.length) {
+      console.warn('Sheets HTTP ' + status + (data.error ? (' (' + data.error.status + ')') : '') +
+        ' — reintentando en ' + ESPERAS_MS[intento] + 'ms (intento ' + (intento + 1) + ')');
       Utilities.sleep(ESPERAS_MS[intento]);
       continue;
     }
