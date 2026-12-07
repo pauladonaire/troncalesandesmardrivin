@@ -308,6 +308,51 @@ function syncManualEsquemas(token) {
   }
 }
 
+/**
+ * Diagnóstico manual: pega la respuesta CRUDA de GET /cost_schemas (la
+ * misma que usa syncEsquemas) para un esquema y conceptos puntuales, sin
+ * tocar ninguna hoja ni caché. Se usa cuando un concepto nuevo no aparece
+ * tras sincronizar — para confirmar si la API pública de Driv.in lo
+ * devuelve o no (si no viene acá, el problema es de la API de Driv.in, no
+ * de nuestro script). Correr desde el editor (▶ Ejecutar, con
+ * "TEST_buscarConceptoEnDrivin" seleccionada).
+ */
+function TEST_buscarConceptoEnDrivin() {
+  var SCHEMA_ID   = 2458;                           // ← cambiar por el schema_id a revisar
+  var CONCEPT_IDS = [4287558, 4287559, 4287560];     // ← cambiar por los cost_concept_id a buscar
+
+  var url  = CONFIG.DRIVIN.BASE_URL + '/cost_schemas?limit=100000';
+  var resp = UrlFetchApp.fetch(url, {
+    headers: { 'X-API-KEY': CONFIG.DRIVIN.API_KEY },
+    muteHttpExceptions: true
+  });
+
+  var code = resp.getResponseCode();
+  console.log('HTTP status: ' + code);
+  if (code !== 200) {
+    console.log('Respuesta (primeros 2000 caracteres): ' + resp.getContentText().substring(0, 2000));
+    return;
+  }
+
+  var json = JSON.parse(resp.getContentText());
+  var data = json.all_cost_schemas || json.cost_schemas || json.response || [];
+  console.log('Esquemas totales recibidos: ' + (Array.isArray(data) ? data.length : 'la respuesta no es un array'));
+
+  var esquema = (Array.isArray(data) ? data : []).find(function(s) { return String(s.id) === String(SCHEMA_ID); });
+  if (!esquema) {
+    console.log('El esquema ' + SCHEMA_ID + ' NO vino en la respuesta de la API.');
+    return;
+  }
+
+  var conceptos = esquema.cost_concepts || [];
+  console.log('Esquema ' + SCHEMA_ID + ' ("' + esquema.name + '"): ' + conceptos.length + ' concepto(s) recibido(s) en esta respuesta.');
+
+  CONCEPT_IDS.forEach(function(id) {
+    var c = conceptos.find(function(x) { return String(x.id) === String(id); });
+    console.log('Concepto ' + id + ': ' + (c ? JSON.stringify(c) : 'NO VINO en la respuesta de la API'));
+  });
+}
+
 // ─── Crear Plan en Driv.in ───────────────────────────────────────────────────
 
 /**
