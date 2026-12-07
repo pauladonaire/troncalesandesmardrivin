@@ -18,12 +18,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('navAkerErrores').style.display   = 'flex';
     document.getElementById('quickAkerErrores').style.display = 'flex';
   }
-  if (isAdmin)     document.getElementById('navActualizar').style.display = 'flex';
+  if (isAdmin) {
+    document.getElementById('navActualizar').style.display  = 'flex';
+    document.getElementById('secActualizar').style.display  = 'block';
+  }
   if (isSuperAdmin) document.getElementById('navAdmin').style.display     = 'flex';
   document.getElementById('navRutas').style.display     = 'flex';
   document.getElementById('navArrastres').style.display = 'flex';
   document.getElementById('navReportes').style.display = 'flex';
-  if (!isAdmin)    document.getElementById('secActualizar').style.display = 'none';
 
   document.getElementById('changePasswordForm').addEventListener('submit', handleChangePassword);
 });
