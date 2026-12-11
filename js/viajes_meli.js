@@ -16,6 +16,16 @@ const msRefs   = {};
 // Conductor Adic.  → 2do Conductor
 // Unidad 1         → 25000 (fijo)
 // Proveedor        → TECH PACK SRL (fijo, matchea contra socios)
+//
+// Origen 0/ETA 0/ETD 0 ... Origen 3/ETA 3/ETD 3, Destino/ETA/ETD → horario
+// real por parada (confirmado por Tobías 11/12/2026, misma plantilla de
+// Carga 4.0). Se arma un array de paradas (Origen 0..3 + Destino, cada una
+// con su hora real) y se manda al backend en "paradasMeli" — Aker.gs lo usa
+// para construir el itinerario con el horario real de HOY en vez de
+// depender del horario fijo (y muchas veces vacío) de RUTAS_DETALLE, que no
+// puede reflejar un horario que varía día a día. Si el Excel no trae estas
+// columnas, paradasMeli queda vacío y el comportamiento es el de siempre
+// (solo Destino, sin horario por parada).
 
 const PROVEEDOR_MELI_FIJO = 'TECH PACK SRL';
 const UNIDADES_MELI_FIJAS = '25000';
@@ -219,6 +229,12 @@ function _detectarColumnas(headers) {
     if (map.conductor === undefined && n.includes('nombre') && n.includes('conductor') && !n.includes('adicional') && !n.includes('secundario')) map.conductor = i;
     // 2do conductor: requiere "nombre" + "adicional"/"secundario"/"2do"
     if (map.cond2     === undefined && n.includes('nombre') && n.includes('conductor') && (n.includes('2') || n.includes('2') || n.includes('2do'))) map.cond2 = i;
+    // Horario por parada: Origen N / ETA N / ETD N (N = 0..3) + ETA/ETD final (de Destino)
+    const mOrigen = n.match(/^origen (\d)$/);
+    if (mOrigen) { map.origenCols = map.origenCols || {}; map.origenCols[mOrigen[1]] = i; }
+    const mEta = n.match(/^eta (\d)$/);
+    if (mEta) { map.etaCols = map.etaCols || {}; map.etaCols[mEta[1]] = i; }
+    if (map.etaFinal === undefined && n === 'eta') map.etaFinal = i;
   });
   // Segunda pasada: fallback sin "nombre" (solo si no se encontró en la primera)
   headers.forEach((h, i) => {
@@ -227,6 +243,46 @@ function _detectarColumnas(headers) {
     if (map.cond2     === undefined && n.includes('conductor') && (n.includes('adicional') || n.includes('2') || n.includes('2do')) && !n.includes('id')) map.cond2 = i;
   });
   return map;
+}
+
+// ── Horario por parada (Origen 0..3 / ETA 0..3 + Destino / ETA) ──
+
+function _pad2(n) { return String(n).padStart(2, '0'); }
+
+// Acepta "7:00"/"07:00:00" (texto) o un serial de fecha/hora de Excel
+// (fracción de día) — SheetJS puede devolver cualquiera de los dos según
+// cómo esté formateada la celda.
+function _horaExcelAHHMMSS(valor) {
+  if (valor === '' || valor == null) return '';
+  if (typeof valor === 'number') {
+    const totalSeg = Math.round((valor % 1) * 86400);
+    const hh = Math.floor(totalSeg / 3600) % 24;
+    const mm = Math.floor((totalSeg % 3600) / 60);
+    const ss = totalSeg % 60;
+    return _pad2(hh) + ':' + _pad2(mm) + ':' + _pad2(ss);
+  }
+  const m = String(valor).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return '';
+  return _pad2(+m[1]) + ':' + m[2] + ':' + (m[3] || '00');
+}
+
+// Arma la lista cruda de paradas intermedias (Origen 0..3 con su ETA) de
+// una fila del Excel. El Destino/ETA final se maneja aparte (ver
+// recolectarViajes) porque el Destino SÍ es editable en la tabla (dropdown
+// refs.dir) y tiene que reflejar el valor final que el usuario dejó.
+function _extraerParadasCrudas(colMap, row) {
+  const paradas = [];
+  if (!colMap.origenCols) return paradas;
+  for (let n = 0; n <= 3; n++) {
+    const colOrigen = colMap.origenCols[n];
+    if (colOrigen === undefined) continue;
+    const codigoRaw = String(row[colOrigen] || '').trim();
+    if (!codigoRaw) continue;
+    const colEta = colMap.etaCols ? colMap.etaCols[n] : undefined;
+    const eta = colEta !== undefined ? _horaExcelAHHMMSS(row[colEta]) : '';
+    paradas.push({ codigoRaw, eta });
+  }
+  return paradas;
 }
 
 function _generarDesdeRows(rows) {
@@ -255,6 +311,8 @@ function _generarDesdeRows(rows) {
     const tipoVehiculo = colMap.tipoVehiculo !== undefined ? String(row[colMap.tipoVehiculo] || '').trim() : '';
     const condRaw      = colMap.conductor    !== undefined ? String(row[colMap.conductor]    || '').trim() : '';
     const cond2Raw  = colMap.cond2     !== undefined ? String(row[colMap.cond2]     || '').trim() : '';
+    const paradasCrudas = _extraerParadasCrudas(colMap, row);
+    const etaFinalCruda = colMap.etaFinal !== undefined ? _horaExcelAHHMMSS(row[colMap.etaFinal]) : '';
 
     const dirMatch   = _buscarDireccion(destRaw);
     const vehMatch   = _buscarVehiculo(tractRaw);
@@ -276,7 +334,8 @@ function _generarDesdeRows(rows) {
       servicio, tipoVehiculo,
       condMatch, condRaw,
       cond2Match, cond2Raw,
-      provMatch
+      provMatch,
+      paradasCrudas, etaFinalCruda
     };
     const tr = crearFilaMeli(i, datos);
     tbody.appendChild(tr);
@@ -369,6 +428,27 @@ function getRutasOpciones(filtroProveedor) {
   if (!filtroProveedor) return all;
   const norm = filtroProveedor.toLowerCase();
   return all.filter(r => r.rutaProv.toLowerCase() === norm || r.rutaProv === '');
+}
+
+// Arma el array final de paradas (Origen 0..3 + Destino) que se manda al
+// backend: las intermedias con el código de dirección ya resuelto en la
+// importación (si matcheó), y el Destino con el valor que haya quedado en
+// el dropdown AHORA (el usuario pudo haberlo corregido a mano). Si no hay
+// ninguna parada intermedia ni ETA final, devuelve [] — el backend conserva
+// el comportamiento de siempre (sin horario por parada).
+function _armarParadasMeliParaEnvio(refs) {
+  const crudas = refs.paradasCrudas || [];
+  if (!crudas.length && !refs.etaFinalCruda) return [];
+  const paradas = crudas.map(p => ({
+    codigoDireccion: (_buscarDireccion(p.codigoRaw) || {}).code || '',
+    nombreRaw:       p.codigoRaw,
+    eta:             p.eta
+  }));
+  const destinoVal = refs.dir?.getValue() || '';
+  if (destinoVal) {
+    paradas.push({ codigoDireccion: destinoVal, nombreRaw: destinoVal, eta: refs.etaFinalCruda || '' });
+  }
+  return paradas;
 }
 
 // ── Crear fila desde datos Meli ──
@@ -469,6 +549,8 @@ function crearFilaMeli(idx, datos) {
     onChange: () => {}
   });
 
+  refs.paradasCrudas = datos.paradasCrudas || [];
+  refs.etaFinalCruda = datos.etaFinalCruda || '';
   filaRefs[idx] = refs;
 
   tr.querySelector(`#td-dir-${idx}`).appendChild(refs.dir.wrap);
@@ -877,6 +959,7 @@ function recolectarViajes() {
     const _alt      = tr.querySelector('.f-alt')?.value      || '';
     const ingresoSel = msI ? JSON.parse(msI.dataset.selected || '[]') : [];
     const etiquetaAutoIngreso = tr.dataset.etiquetaAutoIngreso || '';
+    const paradasMeli = _armarParadasMeliParaEnvio(refs);
     viajes.push({
       codigoDespacho:         _alt ? (_despacho + ' | ' + _alt) : _despacho,
       codigoAlternativo:      _alt,
@@ -895,7 +978,8 @@ function recolectarViajes() {
       conductorEmail:         cExtra.email                           || '',
       conductorNombre:        cExtra.nombre                          || '',
       segundoConductorNombre: c2Extra.nombre                         || '',
-      descripcionViaje:       tr.querySelector('.f-desc')?.value     || ''
+      descripcionViaje:       tr.querySelector('.f-desc')?.value     || '',
+      paradasMeli:            paradasMeli
     });
   });
   return viajes;

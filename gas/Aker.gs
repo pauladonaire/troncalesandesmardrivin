@@ -19,6 +19,16 @@
 // Aker por fila. No se consulta RUTAS_DETALLE en ese caso: las paradas ya
 // vienen explícitas. Ver construirPayloadItinerarioAgrupado_.
 //
+// Horario real por parada en MELI (Texto 16, columna "paradasMeli"): cuando
+// el Excel de Mercado Libre trae Origen 0..3/ETA 0..3 + Destino/ETA (ver
+// js/viajes_meli.js), el viaje llega con esa lista ya armada en Texto 16
+// (JSON). Para esas filas, construirPayloadItinerarioAker_ arma las paradas
+// con el horario REAL de ese día en vez de consultar RUTAS_DETALLE — las
+// rutas de MELI varían de horario día a día y RUTAS_DETALLE (pensado para
+// Express/Nacional, con horario fijo) no puede reflejar eso. Si la fila no
+// trae Texto 16, el comportamiento es el de siempre (Ruta Maestra o destino
+// simple).
+//
 // Código de dirección en paradas de Ruta Maestra: las paradas intermedias
 // (sheet RUTAS_DETALLE) no tienen código propio, solo nombre_parada. Se
 // manda como codigo_externo el Código de dirección real de
@@ -42,7 +52,14 @@
 //     viaje (Texto 13), buscado en SociosDeNegocioTroncales (columna "code",
 //     type="employer"). Si no hay match único, se manda el chofer igual sin
 //     ese campo — ver buscarCodigoSocioPorNombre_.
-//   - eventos: entrada_salida + panico + motivo_detencion, siempre en true.
+//   - eventos: entrada_salida + panico + detencion + desvio_ruta en true,
+//     motivo_reporte + exceso_velocidad + falta_reporte en false (versión
+//     confirmada por Aker el 10/12/2026 — ver eventosAker_; desvio_ruta se
+//     activó el 11/12/2026 a pedido de Tobías por un incidente de desvío).
+//   - vehiculos[].acoplado: solo se manda si el arrastre está dado de alta
+//     como vehículo propio en FlotaTroncales (Driv.in) — ver
+//     esArrastrePropioAndesmar_, R9. Si es de terceros, no se manda (Aker no
+//     puede monitorearlo igual).
 //   - NO se manda bill/nro_contenedor/es_custodio (no aplica a la operación)
 //     ni fecha_egreso por parada (no hay tiempo de servicio real cargado).
 //   - mesas + estado: la Mesa Aker (NACIONAL/GENERAL/MELI/EXPRESS/CHILE) se elige al
@@ -50,9 +67,10 @@
 //     en la fila (Texto 15) y se traduce a su token de 15 caracteres leyendo
 //     Propiedades del script (ver resolverTokenMesaAker_/aplicarMesaAker_ —
 //     el token NO está en el código, es una credencial de Aker). Siempre
-//     con estado:"en_curso" (arranca el monitoreo ya mismo). Si la fila no
-//     tiene mesa cargada (filas viejas) o falta la propiedad, no se manda
-//     ninguno de los dos.
+//     con estado:"nuevo" (el itinerario queda asignado a la mesa sin arrancar
+//     el monitoreo todavía — pedido de Tobías/R8, confirmado por Aker el
+//     10/12/2026). Si la fila no tiene mesa cargada (filas viejas) o falta la
+//     propiedad, no se manda ninguno de los dos.
 //
 // Errores y reintentos (pantalla "Errores Aker", solo admin): cada intento
 // fallido se clasifica en LogsAker (columna "Categoría Error") como
@@ -321,7 +339,9 @@ function enviarItinerarioAkerDesdeFila_(numeroFilaSheet, opciones) {
  *  - fecha_inicio     = columna "Fecha Inicio Viaje" (CZ) + hora, o el override manual
  *  - fecha_fin        = Fecha Máxima de Entrega (fin del día)
  *  - nota             = Texto 8 (código de despacho-empleador-proveedor)
- *  - vehiculos        = 1 objeto: { patente: Asignación vehículo, acoplado: Texto 7 (arrastre) }
+ *  - vehiculos        = 1 objeto: { patente: Asignación vehículo, acoplado: Texto 7
+ *                       (arrastre), solo si es propio de Andesmar en Driv.in —
+ *                       ver esArrastrePropioAndesmar_ }
  *  - paradas          = si el viaje tiene Ruta Maestra asignada, se arma el
  *                       itinerario COMPLETO: todas las paradas intermedias de
  *                       esa ruta (sheet RUTAS_DETALLE, ordenadas por
@@ -349,6 +369,7 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
   var arrastre         = val('Texto 7');
   var nota             = val('Texto 8');
   var rutaMaestra      = val('Ruta Maestra');
+  var paradasMeliJson  = val('Texto 16'); // horario real por parada (MELI) — ver Excel.gs construirFilaViaje_ / js/viajes_meli.js
   var conductorEmail   = val('Correo Conductor');
   var conductorNombre  = val('Texto 14');
   var empleadorNombre  = val('Texto 13');
@@ -380,7 +401,7 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
   var vehiculos = [];
   if (vehiculo) {
     var vehObj = { patente: vehiculo };
-    if (arrastre) vehObj.acoplado = arrastre;
+    if (arrastre && esArrastrePropioAndesmar_(arrastre)) vehObj.acoplado = arrastre;
     if (datosChofer) vehObj.chofer_documento = datosChofer.chofer_documento;
     vehiculos.push(vehObj);
   }
@@ -401,56 +422,91 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
   // reusa de ahí en más. NUNCA un código derivado del itinerario — eso era
   // el bug reportado por Aker: una referencia nueva por cada envío en vez
   // de reusar siempre la misma para el mismo punto físico.
-  var paradasRuta = rutaMaestra ? buscarParadasRutaMaestra_(rutaMaestra) : [];
+  var paradasMeli = [];
+  if (paradasMeliJson) {
+    try { paradasMeli = JSON.parse(paradasMeliJson); } catch(eParse) { paradasMeli = []; }
+    if (!Array.isArray(paradasMeli)) paradasMeli = [];
+  }
 
   var paradas = [];
   var orden   = 0;
 
-  paradasRuta.forEach(function(p) {
-    orden++;
-    var codigoDireccionParada = buscarCodigoDireccionPorNombre_(p.nombre);
-    var parada = {
-      orden:          orden - 1,
-      codigo_externo: codigoDireccionParada || codigoDireccionSinteticoPorNombre_(p.nombre),
-      fecha_ingreso:  combinarFechaConHora_(fechaInicio, p.horaInicio),
-      stop_type:      'drop',
-      nombre:         p.nombre,
-      latitud:        p.lat,
-      longitud:       p.lng
-    };
-    if (codigoDireccionParada) {
-      // Hay match único en DireccionesTroncales: usamos nombre/lat/lng de la
-      // dirección (la referencia ya existente en Aker), no los de RUTAS_DETALLE,
-      // para evitar coordenadas/nombres levemente distintos para el mismo punto.
-      var direccionParada = buscarDireccionPorCodigo_(codigoDireccionParada);
+  if (paradasMeli.length) {
+    // MELI con horario real por parada (ver js/viajes_meli.js): la fuente de
+    // verdad es el Excel de HOY (Origen 0..3/ETA 0..3 + Destino/ETA), no
+    // RUTAS_DETALLE — ese horario varía día a día y RUTAS_DETALLE no puede
+    // reflejarlo (confirmado con Tobías 11/12/2026). Mismo criterio de
+    // codigo_externo que una Ruta Maestra: el código real de
+    // DireccionesTroncales si ya vino resuelto del frontend o hay match único
+    // por nombre; si no, el código sintético estable (ver
+    // codigoDireccionSinteticoPorNombre_).
+    paradasMeli.forEach(function(p) {
+      orden++;
+      var codigoDireccionParada = p.codigoDireccion || buscarCodigoDireccionPorNombre_(p.nombreRaw) || '';
+      var parada = {
+        orden:          orden - 1,
+        codigo_externo: codigoDireccionParada || codigoDireccionSinteticoPorNombre_(p.nombreRaw),
+        fecha_ingreso:  combinarFechaConHora_(fechaInicio, p.eta),
+        stop_type:      'drop',
+        nombre:         p.nombreRaw || ''
+      };
+      var direccionParada = codigoDireccionParada ? buscarDireccionPorCodigo_(codigoDireccionParada) : null;
       if (direccionParada) {
-        parada.nombre   = direccionParada.name || p.nombre;
-        parada.latitud  = direccionParada.lat  || p.lat;
-        parada.longitud = direccionParada.lng  || p.lng;
+        parada.nombre   = direccionParada.name || p.nombreRaw;
+        parada.latitud  = direccionParada.lat;
+        parada.longitud = direccionParada.lng;
       }
-    }
-    paradas.push(parada);
-  });
+      paradas.push(parada);
+    });
+  } else {
+    var paradasRuta = rutaMaestra ? buscarParadasRutaMaestra_(rutaMaestra) : [];
 
-  if (codigoDireccion) {
-    orden++;
-    var parada = {
-      orden: orden - 1,
-      codigo_externo: codigoDireccion,
-      fecha_ingreso: fechaFin,
-      stop_type: 'drop'
-    };
-    var direccion = buscarDireccionPorCodigo_(codigoDireccion);
-    if (direccion) {
-      // Se mandan igual aunque la referencia ya exista en Aker — no molestan,
-      // y son obligatorios si Aker tuviera que crearla de cero. Si en
-      // DireccionesTroncales el nombre quedó vacío, usamos el código como
-      // respaldo — Aker exige "nombre" para crear la referencia la primera vez.
-      parada.nombre   = direccion.name || codigoDireccion;
-      parada.latitud  = direccion.lat;
-      parada.longitud = direccion.lng;
+    paradasRuta.forEach(function(p) {
+      orden++;
+      var codigoDireccionParada = buscarCodigoDireccionPorNombre_(p.nombre);
+      var parada = {
+        orden:          orden - 1,
+        codigo_externo: codigoDireccionParada || codigoDireccionSinteticoPorNombre_(p.nombre),
+        fecha_ingreso:  combinarFechaConHora_(fechaInicio, p.horaInicio),
+        stop_type:      'drop',
+        nombre:         p.nombre,
+        latitud:        p.lat,
+        longitud:       p.lng
+      };
+      if (codigoDireccionParada) {
+        // Hay match único en DireccionesTroncales: usamos nombre/lat/lng de la
+        // dirección (la referencia ya existente en Aker), no los de RUTAS_DETALLE,
+        // para evitar coordenadas/nombres levemente distintos para el mismo punto.
+        var direccionParada = buscarDireccionPorCodigo_(codigoDireccionParada);
+        if (direccionParada) {
+          parada.nombre   = direccionParada.name || p.nombre;
+          parada.latitud  = direccionParada.lat  || p.lat;
+          parada.longitud = direccionParada.lng  || p.lng;
+        }
+      }
+      paradas.push(parada);
+    });
+
+    if (codigoDireccion) {
+      orden++;
+      var parada = {
+        orden: orden - 1,
+        codigo_externo: codigoDireccion,
+        fecha_ingreso: fechaFin,
+        stop_type: 'drop'
+      };
+      var direccion = buscarDireccionPorCodigo_(codigoDireccion);
+      if (direccion) {
+        // Se mandan igual aunque la referencia ya exista en Aker — no molestan,
+        // y son obligatorios si Aker tuviera que crearla de cero. Si en
+        // DireccionesTroncales el nombre quedó vacío, usamos el código como
+        // respaldo — Aker exige "nombre" para crear la referencia la primera vez.
+        parada.nombre   = direccion.name || codigoDireccion;
+        parada.latitud  = direccion.lat;
+        parada.longitud = direccion.lng;
+      }
+      paradas.push(parada);
     }
-    paradas.push(parada);
   }
 
   var payload = {
@@ -520,7 +576,7 @@ function construirPayloadItinerarioAgrupado_(headers, items) {
   var vehiculos = [];
   if (vehiculo) {
     var vehObj = { patente: vehiculo };
-    if (arrastre) vehObj.acoplado = arrastre;
+    if (arrastre && esArrastrePropioAndesmar_(arrastre)) vehObj.acoplado = arrastre;
     if (datosChofer) vehObj.chofer_documento = datosChofer.chofer_documento;
     vehiculos.push(vehObj);
   }
@@ -625,6 +681,32 @@ function buscarCodigoSocioPorNombre_(nombre) {
 }
 
 /**
+ * R9: solo se manda "acoplado" a Aker si el arrastre está dado de alta como
+ * vehículo propio de Andesmar en Driv.in (sheet FlotaTroncales, sincronizada
+ * desde /vehicles — ver syncFlota en Drivin.gs). Ese es el criterio que
+ * confirmó Tobías el 11/12/2026: los arrastres de terceros no están cargados
+ * ahí, no tienen sitrack transmitiendo y Aker no puede monitorearlos, así que
+ * no tiene sentido mandarlos. Se compara contra "code" [1] y "plate" [3] de
+ * FlotaTroncales (mismas columnas que usa la pantalla de viajes para matchear
+ * el vehículo/tractor). Fuente de verdad: Driv.in — nunca se cruza contra
+ * datos de Aker.
+ */
+function esArrastrePropioAndesmar_(arrastre) {
+  if (!arrastre) return false;
+  var clave = String(arrastre).trim().toUpperCase();
+  if (!clave) return false;
+
+  var cfg  = CONFIG.SHEETS.FLOTA;
+  var rows = sheetsRead_(cfg.id, cfg.tab);
+  for (var i = 1; i < rows.length; i++) {
+    var code  = String(rows[i][1] || '').trim().toUpperCase();
+    var plate = String(rows[i][3] || '').trim().toUpperCase();
+    if (code === clave || plate === clave) return true;
+  }
+  return false;
+}
+
+/**
  * Arma, si es posible, el bloque {choferes, chofer_documento} para sumar al
  * payload de Aker a partir del email/nombre del conductor y el empleador del
  * viaje. Si no hay email o no se encuentra el documento del conductor,
@@ -647,9 +729,25 @@ function armarDatosChoferAker_(conductorEmail, conductorNombre, empleadorNombre)
   };
 }
 
-/** Eventos de monitoreo habilitados para los itinerarios que mandamos a Aker. */
+/**
+ * Eventos de monitoreo habilitados para los itinerarios que mandamos a Aker.
+ * Versión FINAL confirmada por Tobías/Aker el 10/12/2026 (corrige un error en
+ * la guía de API que tenían antes, que solo traía una clave ambigua
+ * "motivo_detencion"): la clave correcta son DOS campos separados,
+ * "motivo_reporte" y "detencion", no una sola. R10 en DECISIONES_MEJORAS_AKER.md.
+ * "desvio_ruta" se activó el 11/12/2026 (R10b) a pedido de Tobías por un
+ * problema grave de desvío de ruta.
+ */
 function eventosAker_() {
-  return { entrada_salida: true, panico: true, motivo_detencion: true };
+  return {
+    entrada_salida:   true,
+    panico:           true,
+    motivo_reporte:   false,
+    detencion:        true,
+    desvio_ruta:      true,
+    exceso_velocidad: false,
+    falta_reporte:    false
+  };
 }
 
 /**
@@ -669,19 +767,20 @@ function resolverTokenMesaAker_(nombreMesa) {
 
 /**
  * Si el plan tiene una Mesa Aker elegida, suma al payload "mesas" (token de
- * esa mesa) y "estado": "en_curso" — van siempre juntos según la API de
- * Aker, y solo aplican en el alta (si el itinerario ya existe, Aker los
- * ignora). El itinerario queda asignado a esa mesa de monitoreo apenas se
- * crea, ya con el monitoreo en marcha. Si no hay mesa cargada (fila vieja,
- * de antes de este cambio) o falta la propiedad del script con su token, no
- * se manda ninguno de los dos — el itinerario se crea igual, sin asignar a
- * ninguna mesa, como hasta ahora.
+ * esa mesa) y "estado": "nuevo" — van siempre juntos según la API de Aker, y
+ * solo aplican en el alta (si el itinerario ya existe, Aker los ignora).
+ * "nuevo" deja el itinerario asignado a la mesa SIN arrancar el monitoreo
+ * todavía (a diferencia de "en_curso", que lo arranca ya mismo) — pedido de
+ * Tobías (R8 en DECISIONES_MEJORAS_AKER.md), confirmado por Aker el
+ * 10/12/2026. Si no hay mesa cargada (fila vieja, de antes de este cambio) o
+ * falta la propiedad del script con su token, no se manda ninguno de los dos
+ * — el itinerario se crea igual, sin asignar a ninguna mesa, como hasta ahora.
  */
 function aplicarMesaAker_(payload, nombreMesa) {
   var token = resolverTokenMesaAker_(nombreMesa);
   if (!token) return;
   payload.mesas  = [token];
-  payload.estado = 'en_curso';
+  payload.estado = 'nuevo';
 }
 
 /**

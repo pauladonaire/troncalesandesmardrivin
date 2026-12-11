@@ -259,7 +259,7 @@ function construirFilaViaje_(v, planDatos, emailUsuario) {
     v.empleador                      || '', // [90] Texto 13  → Empleador
     v.conductorNombre                || '', // [91] Texto 14  → Nombre Conductor 1
     planDatos.mesa                     || '', // [92] Texto 15  → Mesa Aker (NACIONAL/MELI/EXPRESS/CHILE), elegida al crear el plan
-    '',                                       // [93] Texto 16
+    (Array.isArray(v.paradasMeli) && v.paradasMeli.length) ? JSON.stringify(v.paradasMeli) : '', // [93] Texto 16 → paradas con horario real por parada (MELI, viajes.js.html Excel Origen N/ETA N) — ver Aker.gs construirPayloadItinerarioAker_
     '',                                       // [94] Texto 17
     '',                                       // [95] Texto 18
     '',                                       // [96] Texto 19
