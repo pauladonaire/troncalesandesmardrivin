@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (isAdmin) {
     document.getElementById('navActualizar').style.display  = 'flex';
     document.getElementById('secActualizar').style.display  = 'block';
+    document.getElementById('secRutasDetalleJSON').style.display = 'block';
   }
   if (isSuperAdmin) document.getElementById('navAdmin').style.display     = 'flex';
   document.getElementById('navRutas').style.display     = 'flex';
@@ -77,6 +78,41 @@ function syncEsquemas() {
   syncDatos('syncManualEsquemas', 'Esquemas',
     document.getElementById('resEsquemas'),
     document.getElementById('btnSyncEsq'));
+}
+
+// ── Rutas Maestras: horarios por parada desde JSON pegado ──
+
+async function actualizarRutasDetalleJSON() {
+  const textarea = document.getElementById('jsonRutasDetalle');
+  const btn      = document.getElementById('btnActualizarRutasDetalle');
+  const resultEl = document.getElementById('resRutasDetalleJSON');
+  const texto    = textarea.value.trim();
+
+  if (!texto) {
+    resultEl.textContent = 'Pegá el JSON primero';
+    resultEl.className   = 'sync-result text-danger';
+    return;
+  }
+
+  setLoading(btn, true);
+  resultEl.textContent = '';
+  resultEl.className   = 'sync-result';
+  try {
+    const res = await gasCall('actualizarRutasDetalleDesdeJSON', { json: texto });
+    if (res.ok) {
+      resultEl.textContent = `✓ ${res.rutas} rutas, ${res.paradas} paradas actualizadas` +
+        (res.rutasSinParadas ? ` (${res.rutasSinParadas} rutas sin paradas, omitidas)` : '');
+      resultEl.classList.add('text-success');
+    } else {
+      resultEl.textContent = '✗ ' + (res.error || 'Error');
+      resultEl.classList.add('text-danger');
+    }
+  } catch (e) {
+    resultEl.textContent = '✗ Sin conexión';
+    resultEl.classList.add('text-danger');
+  } finally {
+    setLoading(btn, false);
+  }
 }
 
 // ── Cambiar contraseña ──

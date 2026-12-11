@@ -5,13 +5,25 @@
 // ============================================================
 
 /**
+ * Devuelve la API key de Driv.in desde Propiedades del script.
+ * NUNCA debe hardcodearse en el código (quedaría en git).
+ */
+function resolverApiKeyDrivin_() {
+  var apiKey = PropertiesService.getScriptProperties().getProperty('DRIVIN_API_KEY');
+  if (!apiKey) {
+    throw new Error('Falta la propiedad de script DRIVIN_API_KEY (Configuración del proyecto > Propiedades del script)');
+  }
+  return apiKey;
+}
+
+/**
  * Realiza un GET a la API de Driv.in.
  * @returns {object|Array} response del JSON
  */
 function drivinGet_(endpoint) {
   const url  = CONFIG.DRIVIN.BASE_URL + endpoint;
   const resp = UrlFetchApp.fetch(url, {
-    headers: { 'X-API-KEY': CONFIG.DRIVIN.API_KEY },
+    headers: { 'X-API-KEY': resolverApiKeyDrivin_() },
     muteHttpExceptions: true
   });
   const json = JSON.parse(resp.getContentText());
@@ -30,7 +42,7 @@ function drivinPost_(endpoint, payload) {
   const resp = UrlFetchApp.fetch(url, {
     method:      'post',
     contentType: 'application/json',
-    headers:     { 'X-API-KEY': CONFIG.DRIVIN.API_KEY },
+    headers:     { 'X-API-KEY': resolverApiKeyDrivin_() },
     payload:     JSON.stringify(payload),
     muteHttpExceptions: true
   });
@@ -213,7 +225,7 @@ function syncManualSocios(token) {
 function syncEsquemas() {
   const url  = CONFIG.DRIVIN.BASE_URL + '/cost_schemas?limit=100000';
   const resp = UrlFetchApp.fetch(url, {
-    headers: { 'X-API-KEY': CONFIG.DRIVIN.API_KEY },
+    headers: { 'X-API-KEY': resolverApiKeyDrivin_() },
     muteHttpExceptions: true
   });
   const code = resp.getResponseCode();
@@ -331,7 +343,7 @@ function TEST_buscarConceptoEnDrivin() {
 
   var url  = CONFIG.DRIVIN.BASE_URL + '/cost_schemas?limit=100000';
   var resp = UrlFetchApp.fetch(url, {
-    headers: { 'X-API-KEY': CONFIG.DRIVIN.API_KEY },
+    headers: { 'X-API-KEY': resolverApiKeyDrivin_() },
     muteHttpExceptions: true
   });
 

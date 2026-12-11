@@ -136,6 +136,24 @@
           </div>
         </section>
 
+        <!-- Rutas Maestras: horarios por parada (pegando el JSON de Drivin) -->
+        <section class="card" id="secRutasDetalleJSON" style="display:none">
+          <h2 class="card-title">Rutas Maestras — Horarios por parada (JSON Drivin)</h2>
+          <p style="color:var(--color-text-muted); font-size:13px; margin-top:-8px;">
+            En <strong>tms.driv.in → Configuración → Rutas Maestras</strong>, abrí las herramientas de desarrollador
+            del navegador (pestaña Red/Network), recargá la página, buscá el pedido a
+            <code>master_routes.json</code> y copiá la respuesta completa acá abajo. Esto reemplaza TODAS las
+            paradas y horarios de la planilla de Rutas Maestras.
+          </p>
+          <div class="form-group">
+            <textarea id="jsonRutasDetalle" rows="6" placeholder="Pegá acá el JSON completo de master_routes.json"></textarea>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="btnActualizarRutasDetalle" onclick="actualizarRutasDetalleJSON()">
+            Actualizar Rutas Detalle
+          </button>
+          <div id="resRutasDetalleJSON" class="sync-result"></div>
+        </section>
+
         <!-- Cambiar contraseña -->
         <section class="card">
           <h2 class="card-title" id="cambiarPassword">Cambiar Contraseña</h2>

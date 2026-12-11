@@ -47,6 +47,7 @@ function doPost(e) {
       'getViajesHistorico':    () => getViajesHistorico(token),
       'listarErroresAker':     () => listarErroresAker(token),
       'reintentarEnvioAker':   () => reintentarEnvioAker(token, data.filaSheet, data.categoria, data.confirmoServicioCreado),
+      'actualizarRutasDetalleDesdeJSON': () => actualizarRutasDetalleDesdeJSON(token, data.json),
     };
 
     const handler = routes[action];

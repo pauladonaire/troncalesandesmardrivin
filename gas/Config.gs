@@ -6,8 +6,10 @@
 
 const CONFIG = {
   DRIVIN: {
-    BASE_URL: 'https://external.driv.in/api/external/v2',
-    API_KEY:  '19402340-536d-465b-8fd8-fb6d3e9f7417'
+    // La API_KEY NO va acá (quedaría en git). Se lee en tiempo de ejecución
+    // desde Propiedades del script (ver drivinGet_/drivinPost_ en Drivin.gs),
+    // igual que AKER_DOMINIO/AKER_TOKEN.
+    BASE_URL: 'https://external.driv.in/api/external/v2'
   },
   SHEETS: {
     USUARIOS:    { id: '1zFI1Ozpm7W5OiH2T5N2Ymt-W364ska4zuOR8h2UJ2OA', tab: 'UsuariosTroncales' },
