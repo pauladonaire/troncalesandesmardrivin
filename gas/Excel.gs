@@ -165,6 +165,15 @@ function construirFilaViaje_(v, planDatos, emailUsuario) {
     Array.isArray(v.etiquetasIngreso)  ? v.etiquetasIngreso  : []
   ).join(',');
 
+  // paradasMeli (MELI, horario real por parada) serializado: cada campo
+  // "Texto N" de la plantilla admite 255 caracteres máximos (límite de la
+  // carga a Driv.in) — con 4-5 paradas el JSON solo no entra en una celda.
+  // Se reparte en tramos de 255 caracteres entre Texto 16 y Texto 20 (antes
+  // siempre vacías), que Aker.gs reconstruye concatenándolas antes de
+  // parsear — ver construirPayloadItinerarioAker_.
+  var paradasMeliJson   = (Array.isArray(v.paradasMeli) && v.paradasMeli.length) ? JSON.stringify(v.paradasMeli) : '';
+  var paradasMeliPartes = _trocearTexto255_(paradasMeliJson, 5);
+
   return [
     planDatos.fechaMaxEntrega          || '', // [0]  Fecha Maxima de Entrega
     planDatos.nombre                   || '', // [1]  Nombre Plan
@@ -259,12 +268,26 @@ function construirFilaViaje_(v, planDatos, emailUsuario) {
     v.empleador                      || '', // [90] Texto 13  → Empleador
     v.conductorNombre                || '', // [91] Texto 14  → Nombre Conductor 1
     planDatos.mesa                     || '', // [92] Texto 15  → Mesa Aker (NACIONAL/MELI/EXPRESS/CHILE), elegida al crear el plan
-    (Array.isArray(v.paradasMeli) && v.paradasMeli.length) ? JSON.stringify(v.paradasMeli) : '', // [93] Texto 16 → paradas con horario real por parada (MELI, viajes.js.html Excel Origen N/ETA N) — ver Aker.gs construirPayloadItinerarioAker_
-    '',                                       // [94] Texto 17
-    '',                                       // [95] Texto 18
-    '',                                       // [96] Texto 19
-    '',                                       // [97] Texto 20
+    paradasMeliPartes[0], // [93] Texto 16 → paradas con horario real por parada (MELI, viajes.js.html Excel Origen N/ETA N), tramo 1/5 — ver Aker.gs construirPayloadItinerarioAker_
+    paradasMeliPartes[1], // [94] Texto 17 → paradasMeli, tramo 2/5
+    paradasMeliPartes[2], // [95] Texto 18 → paradasMeli, tramo 3/5
+    paradasMeliPartes[3], // [96] Texto 19 → paradasMeli, tramo 4/5
+    paradasMeliPartes[4], // [97] Texto 20 → paradasMeli, tramo 5/5
     '',                                       // [98] Código Empleador
     v.prioridadSecuencia != null ? v.prioridadSecuencia : '' // [99] Prioridad de Secuencia — en Viajes con Paradas: 1,2,3... según el orden de cada parada
   ];
+}
+
+/**
+ * Parte un texto en tramos de 255 caracteres (límite de los campos "Texto N"
+ * de la plantilla, por la carga a Driv.in). Devuelve siempre `n` elementos
+ * (rellena con '' los que no hagan falta) para poder asignarlos directo a
+ * posiciones fijas del array de construirFilaViaje_.
+ */
+function _trocearTexto255_(texto, n) {
+  var partes = [];
+  for (var i = 0; i < n; i++) {
+    partes.push(texto.substring(i * 255, (i + 1) * 255));
+  }
+  return partes;
 }

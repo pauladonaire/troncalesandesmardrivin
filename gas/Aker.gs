@@ -19,15 +19,19 @@
 // Aker por fila. No se consulta RUTAS_DETALLE en ese caso: las paradas ya
 // vienen explícitas. Ver construirPayloadItinerarioAgrupado_.
 //
-// Horario real por parada en MELI (Texto 16, columna "paradasMeli"): cuando
-// el Excel de Mercado Libre trae Origen 0..3/ETA 0..3 + Destino/ETA (ver
-// js/viajes_meli.js), el viaje llega con esa lista ya armada en Texto 16
-// (JSON). Para esas filas, construirPayloadItinerarioAker_ arma las paradas
-// con el horario REAL de ese día en vez de consultar RUTAS_DETALLE — las
-// rutas de MELI varían de horario día a día y RUTAS_DETALLE (pensado para
-// Express/Nacional, con horario fijo) no puede reflejar eso. Si la fila no
-// trae Texto 16, el comportamiento es el de siempre (Ruta Maestra o destino
-// simple).
+// Horario real por parada en MELI (Texto 16-20, "paradasMeli"): cuando el
+// Excel de Mercado Libre trae Origen 0..3/ETA 0..3 + Destino/ETA (ver
+// js/viajes_meli.js), el viaje llega con esa lista ya armada en JSON. Como
+// cada campo "Texto N" de la plantilla admite 255 caracteres (límite de la
+// carga a Driv.in) y el JSON de varias paradas no entra en una sola celda,
+// se reparte en tramos de 255 caracteres entre Texto 16 y Texto 20 (ver
+// Excel.gs _trocearTexto255_) y acá se reconstruye concatenando los 5 antes
+// de parsear. Para esas filas, construirPayloadItinerarioAker_ arma las
+// paradas con el horario REAL de ese día en vez de consultar RUTAS_DETALLE —
+// las rutas de MELI varían de horario día a día y RUTAS_DETALLE (pensado
+// para Express/Nacional, con horario fijo) no puede reflejar eso. Si la fila
+// no trae nada en Texto 16-20, el comportamiento es el de siempre (Ruta
+// Maestra o destino simple).
 //
 // Código de dirección en paradas de Ruta Maestra: las paradas intermedias
 // (sheet RUTAS_DETALLE) no tienen código propio, solo nombre_parada. Se
@@ -369,7 +373,10 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
   var arrastre         = val('Texto 7');
   var nota             = val('Texto 8');
   var rutaMaestra      = val('Ruta Maestra');
-  var paradasMeliJson  = val('Texto 16'); // horario real por parada (MELI) — ver Excel.gs construirFilaViaje_ / js/viajes_meli.js
+  // horario real por parada (MELI) — el JSON viene repartido en tramos de 255
+  // caracteres entre Texto 16 y Texto 20 (límite de ese campo en la carga a
+  // Driv.in, ver Excel.gs _trocearTexto255_) — se reconstruye concatenando.
+  var paradasMeliJson  = val('Texto 16') + val('Texto 17') + val('Texto 18') + val('Texto 19') + val('Texto 20');
   var conductorEmail   = val('Correo Conductor');
   var conductorNombre  = val('Texto 14');
   var empleadorNombre  = val('Texto 13');
@@ -442,17 +449,29 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
     // codigoDireccionSinteticoPorNombre_).
     paradasMeli.forEach(function(p) {
       orden++;
-      var codigoDireccionParada = p.codigoDireccion || buscarCodigoDireccionPorNombre_(p.nombreRaw) || '';
+      // Claves cortas (c/n/e) para ahorrar caracteres — ver js/viajes_meli.js
+      // _armarParadasMeliParaEnvio. Se acepta también codigoDireccion/
+      // nombreRaw/eta (formato previo) por si queda algo encolado con el
+      // formato viejo.
+      var nombreRawParada      = p.n != null ? p.n : p.nombreRaw;
+      var codigoDireccionParada = (p.c || p.codigoDireccion) || buscarCodigoDireccionPorNombre_(nombreRawParada) || '';
+      var etaParada            = p.e != null ? p.e : p.eta;
       var parada = {
         orden:          orden - 1,
-        codigo_externo: codigoDireccionParada || codigoDireccionSinteticoPorNombre_(p.nombreRaw),
-        fecha_ingreso:  combinarFechaConHora_(fechaInicio, p.eta),
+        codigo_externo: codigoDireccionParada || codigoDireccionSinteticoPorNombre_(nombreRawParada),
+        // Aker reportó (14/12/2026) que el horario real por parada de MELI
+        // llega 3h menos de lo esperado (ej. parada a las 08:00 se ve a las
+        // 05:00) — se compensa sumando 3h acá, en el único lugar donde se
+        // arma fecha_ingreso con el horario real por parada. A probar con
+        // Tobías: si corrige el desfasaje, confirma que Aker interpreta nuestro
+        // string sin huso horario como UTC y lo muestra en hora local (-3h).
+        fecha_ingreso:  _sumarHoras_(combinarFechaConHora_(fechaInicio, etaParada), 3),
         stop_type:      'drop',
-        nombre:         p.nombreRaw || ''
+        nombre:         nombreRawParada || ''
       };
       var direccionParada = codigoDireccionParada ? buscarDireccionPorCodigo_(codigoDireccionParada) : null;
       if (direccionParada) {
-        parada.nombre   = direccionParada.name || p.nombreRaw;
+        parada.nombre   = direccionParada.name || nombreRawParada;
         parada.latitud  = direccionParada.lat;
         parada.longitud = direccionParada.lng;
       }
@@ -1043,6 +1062,23 @@ function combinarFechaConHora_(fechaConHora, horaParada) {
   var m = horaLimpia.match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
   var horaNormalizada = m ? (m[1].length === 1 ? '0' + m[1] : m[1]) + ':' + m[2] + ':' + m[3] : horaLimpia;
   return fecha + ' ' + horaNormalizada;
+}
+
+/**
+ * Suma `horas` a una fecha 'YYYY-MM-DD HH:MM:SS', ajustando el día si
+ * corresponde (ej. 23:30 + 3h → 02:30 del día siguiente). Usa Date.UTC/
+ * getUTC* solo como calculadora de calendario (nunca para convertir huso
+ * horario) para no depender de la zona horaria del proyecto de Apps Script.
+ * Si `fechaHora` no tiene el formato esperado, se devuelve tal cual.
+ */
+function _sumarHoras_(fechaHora, horas) {
+  var m = String(fechaHora || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+  if (!m) return fechaHora;
+  var ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + horas * 3600000;
+  var d  = new Date(ms);
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' +
+    pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds());
 }
 
 /** Envía el payload a Aker y registra la respuesta. */

@@ -436,17 +436,22 @@ function getRutasOpciones(filtroProveedor) {
 // el dropdown AHORA (el usuario pudo haberlo corregido a mano). Si no hay
 // ninguna parada intermedia ni ETA final, devuelve [] — el backend conserva
 // el comportamiento de siempre (sin horario por parada).
+// Claves cortas (c/n/e en vez de codigoDireccion/nombreRaw/eta) para que el
+// JSON ocupe lo menos posible: cada campo "Texto N" de la plantilla admite
+// 255 caracteres (límite de la carga a Driv.in, ver gas/Excel.gs
+// _trocearTexto255_) y con 4-5 paradas el ahorro de claves evita repartir
+// en varias celdas en la mayoría de los casos.
 function _armarParadasMeliParaEnvio(refs) {
   const crudas = refs.paradasCrudas || [];
   if (!crudas.length && !refs.etaFinalCruda) return [];
   const paradas = crudas.map(p => ({
-    codigoDireccion: (_buscarDireccion(p.codigoRaw) || {}).code || '',
-    nombreRaw:       p.codigoRaw,
-    eta:             p.eta
+    c: (_buscarDireccion(p.codigoRaw) || {}).code || '',
+    n: p.codigoRaw,
+    e: p.eta
   }));
   const destinoVal = refs.dir?.getValue() || '';
   if (destinoVal) {
-    paradas.push({ codigoDireccion: destinoVal, nombreRaw: destinoVal, eta: refs.etaFinalCruda || '' });
+    paradas.push({ c: destinoVal, n: destinoVal, e: refs.etaFinalCruda || '' });
   }
   return paradas;
 }
