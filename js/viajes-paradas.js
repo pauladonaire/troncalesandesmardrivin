@@ -235,7 +235,7 @@ function crearGrupo(idx) {
           <input type="number" class="f-uni1" min="1" step="1" placeholder="* Ej: 1000" style="width:120px">
         </div>
       </div>
-      <div class="form-group"><label>Unid. 2</label><input type="number" class="f-uni2" min="0" step="1" placeholder="0"></div>
+      <div class="form-group"><label>Unid. 2</label><input type="number" class="f-uni2" min="0" step="1" placeholder="0" readonly title="Se completa solo con el KM de la Ruta Maestra elegida"></div>
       <div class="form-group"><label>Unid. 3</label><input type="number" class="f-uni3" min="0" step="1" placeholder="0"></div>
       <div class="form-group"><label>Vehículo *</label><div id="td-veh-${idx}"></div></div>
       <div class="form-group"><label>Arrastre</label><div id="td-arr-${idx}"></div></div>
@@ -653,9 +653,21 @@ function onProveedorChange(idx, prov) {
 // forzada (ver componentes.js), re-evalúa cuál corresponde (ej. variante
 // "TRF") con la ruta ya elegida. Para el resto de los proveedores no toca
 // nada — se preserva la selección manual como hasta ahora.
+// También completa "Unidad 2" con el KM de la Ruta Maestra elegida — ese
+// campo quedó readonly (pedido de Pau 15/12/2026): nadie lo carga a mano,
+// siempre sale de la ruta.
 function onRutaChange(idx) {
   const refs = grupoRefs[idx];
-  if (!refs || !refs.prov) return;
+  if (!refs) return;
+
+  const wrap = document.querySelector(`#gruposContainer .card[data-idx="${idx}"]`);
+  const inputUni2 = wrap?.querySelector('.f-uni2');
+  if (inputUni2) {
+    const km = (refs.ruta?.getExtra()?.kmOrigenDestino || '').split(',')[0] || '';
+    inputUni2.value = km;
+  }
+
+  if (!refs.prov) return;
   const prov = refs.prov.getValue();
   if (esProveedorConEtiquetaIngresoForzada(prov)) actualizarEtiquetasIngreso(idx, prov);
 }

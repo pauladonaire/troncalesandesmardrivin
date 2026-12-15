@@ -220,7 +220,7 @@ function crearFila(idx) {
     <td class="col-despacho"><input type="text" class="f-despacho" value="${escapeHtml(codigoDespacho + '-' + (idx + 1))}" readonly></td>
     <td class="col-alt"><input type="text" class="f-alt" data-campo="codigoAlternativo" placeholder="*"></td>
     <td class="col-uni"><input type="number" class="f-uni1" min="1" step="1" placeholder="*"></td>
-    <td class="col-uni"><input type="number" class="f-uni2" min="0" step="1" placeholder="0"></td>
+    <td class="col-uni"><input type="number" class="f-uni2" min="0" step="1" placeholder="0" readonly title="Se completa solo con el KM de la Ruta Maestra elegida"></td>
     <td class="col-uni"><input type="number" class="f-uni3" min="0" step="1" placeholder="0"></td>
     <td class="col-dir"      id="td-dir-${idx}"></td>
     <td class="col-vehiculo" id="td-veh-${idx}"></td>
@@ -842,9 +842,21 @@ function onProveedorChange(idx, prov) {
 // forzada (ver componentes.js), re-evalúa cuál corresponde (ej. variante
 // "TRF") con la ruta ya elegida. Para el resto de los proveedores no toca
 // nada — se preserva la selección manual como hasta ahora.
+// También completa "Unidad 2" con el KM de la Ruta Maestra elegida — ese
+// campo quedó readonly (pedido de Pau 15/12/2026): nadie lo carga a mano,
+// siempre sale de la ruta.
 function onRutaChange(idx) {
   const refs = filaRefs[idx];
-  if (!refs || !refs.prov) return;
+  if (!refs) return;
+
+  const tr = document.querySelector(`#tripsTbody tr[data-idx="${idx}"]`);
+  const inputUni2 = tr?.querySelector('.f-uni2');
+  if (inputUni2) {
+    const km = (refs.ruta?.getExtra()?.kmOrigenDestino || '').split(',')[0] || '';
+    inputUni2.value = km;
+  }
+
+  if (!refs.prov) return;
   const prov = refs.prov.getValue();
   if (esProveedorConEtiquetaIngresoForzada(prov)) actualizarEtiquetasIngreso(idx, prov);
 }
