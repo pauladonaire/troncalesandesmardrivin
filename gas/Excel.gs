@@ -47,11 +47,23 @@ function crearPlanillaViajes(token, viajes, planDatos) {
     }
     hoja.autoResizeColumns(1, headers.length);
 
-    // Registro en historial — no crítico
+    // Registro en historial — no crítico para la respuesta al frontend (el
+    // plan ya se creó arriba), pero si falla acá los viajes NUNCA llegan a
+    // mandarse a Aker (registrarViajesEnSheet_ es quien programa ese envío) y
+    // antes quedaba sin ningún rastro — ni en LogsAker ni en "Errores Aker" —
+    // porque el intento de envío nunca llegaba a existir. Se vio con el plan
+    // EXPRESS 21-12 (Tobías, 22/12/2026): 12 viajes cargados bien en Troncales
+    // pero nunca llegaron a Aker. Ahora, si falla, igual queda un registro en
+    // LogsAker para que aparezca en "Errores Aker" y se pueda reintentar.
     try {
       registrarViajesEnSheet_(viajes || [], planDatos, session.email);
     } catch(eReg) {
       console.warn('registrarViajesEnSheet_ error: ' + eReg.message);
+      logIntentoAker_({
+        ok:    false,
+        error: 'No se pudo registrar/programar el envío a Aker del plan "' + (planDatos.nombre || '') + '": ' + eReg.message,
+        codigoExterno: planDatos.nombre || ''
+      });
     }
 
     return { ok: true, fileUrl: fileUrl, fileId: ssId };

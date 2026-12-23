@@ -447,6 +447,15 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
     // DireccionesTroncales si ya vino resuelto del frontend o hay match único
     // por nombre; si no, el código sintético estable (ver
     // codigoDireccionSinteticoPorNombre_).
+    // Si una parada no tiene match en DireccionesTroncales, cae al código
+    // sintético RM-<nombre> y Aker necesita nombre+latitud+longitud para
+    // crear esa referencia sola (si no, "Referencia no encontrada..." — bug
+    // reportado por Tobías 22/12/2026 para los nodos ARAMDZ1/ARXME1: existen
+    // como parada de la Ruta Maestra del viaje, con lat/lng en RUTAS_DETALLE,
+    // pero no como dirección propia — antes de este fix nunca se consultaba
+    // RUTAS_DETALLE acá, así que esas paradas se mandaban sin latitud/longitud).
+    var paradasRutaParaLatLng = rutaMaestra ? buscarParadasRutaMaestra_(rutaMaestra) : [];
+
     paradasMeli.forEach(function(p) {
       orden++;
       // Claves cortas (c/n/e) para ahorrar caracteres — ver js/viajes_meli.js
@@ -474,6 +483,12 @@ function construirPayloadItinerarioAker_(headers, row, opciones) {
         parada.nombre   = direccionParada.name || nombreRawParada;
         parada.latitud  = direccionParada.lat;
         parada.longitud = direccionParada.lng;
+      } else {
+        var nodoRuta = buscarNodoRutaPorNombre_(paradasRutaParaLatLng, nombreRawParada);
+        if (nodoRuta) {
+          parada.latitud  = nodoRuta.lat;
+          parada.longitud = nodoRuta.lng;
+        }
       }
       paradas.push(parada);
     });
@@ -785,21 +800,26 @@ function resolverTokenMesaAker_(nombreMesa) {
 }
 
 /**
- * Si el plan tiene una Mesa Aker elegida, suma al payload "mesas" (token de
- * esa mesa) y "estado": "nuevo" — van siempre juntos según la API de Aker, y
- * solo aplican en el alta (si el itinerario ya existe, Aker los ignora).
- * "nuevo" deja el itinerario asignado a la mesa SIN arrancar el monitoreo
- * todavía (a diferencia de "en_curso", que lo arranca ya mismo) — pedido de
- * Tobías (R8 en DECISIONES_MEJORAS_AKER.md), confirmado por Aker el
- * 10/12/2026. Si no hay mesa cargada (fila vieja, de antes de este cambio) o
- * falta la propiedad del script con su token, no se manda ninguno de los dos
- * — el itinerario se crea igual, sin asignar a ninguna mesa, como hasta ahora.
+ * Si el plan tiene una Mesa Aker elegida, suma al payload "mesas" (el token
+ * de esa mesa + siempre el de GENERAL, los dos en el mismo array — formato
+ * "mesas": [Token1, Token2] confirmado por Tobías/Aker el 22/12/2026) y
+ * "estado": "implantado" — van siempre juntos según la API de Aker, y solo
+ * aplican en el alta (si el itinerario ya existe, Aker los ignora).
+ * "implantado" prende parcialmente las alarmas (entrada/salida de nodos) sin
+ * encenderlas todas como "en_curso" — pedido de Tobías el 22/12/2026,
+ * reemplaza la decisión anterior (R8 en DECISIONES_MEJORAS_AKER.md, que
+ * usaba "nuevo" para no arrancar nada del monitoreo). Si no hay mesa cargada
+ * (fila vieja, de antes de este cambio) o falta la propiedad del script con
+ * su token, no se manda ninguno de los dos — el itinerario se crea igual,
+ * sin asignar a ninguna mesa, como hasta ahora.
  */
 function aplicarMesaAker_(payload, nombreMesa) {
   var token = resolverTokenMesaAker_(nombreMesa);
   if (!token) return;
-  payload.mesas  = [token];
-  payload.estado = 'nuevo';
+
+  var tokenGeneral = resolverTokenMesaAker_('GENERAL');
+  payload.mesas = (tokenGeneral && tokenGeneral !== token) ? [token, tokenGeneral] : [token];
+  payload.estado = 'implantado';
 }
 
 /**
@@ -1036,6 +1056,22 @@ function buscarParadasRutaMaestra_(codigoRutaMaestra) {
 }
 
 /**
+ * Busca por nombre (exacto, sin importar mayúsculas/espacios) dentro de las
+ * paradas ya resueltas por buscarParadasRutaMaestra_ — se usa para rescatar
+ * lat/lng de una parada MELI que no tiene match en DireccionesTroncales pero
+ * sí es un nodo de la Ruta Maestra elegida para el viaje (ver uso en
+ * construirPayloadItinerarioAker_).
+ */
+function buscarNodoRutaPorNombre_(paradasRuta, nombre) {
+  if (!nombre) return null;
+  var norm = String(nombre).trim().toUpperCase();
+  for (var i = 0; i < paradasRuta.length; i++) {
+    if (String(paradasRuta[i].nombre || '').trim().toUpperCase() === norm) return paradasRuta[i];
+  }
+  return null;
+}
+
+/**
  * Las lat/lng del sheet RUTAS_DETALLE vienen en formato fijo ×1e9 (ej:
  * -34663963800 = -34.6639638), no como decimal directo. Se limpian comas
  * de miles por si Sheets las devuelve formateadas.
@@ -1164,18 +1200,26 @@ function clasificarErrorAker_(datos) {
   return { categoria: 'OTRO', patentes: '' };
 }
 
-/** Arma un mensaje legible de error a partir de lo registrado (para mostrar en la UI). */
+/**
+ * Arma un mensaje legible de error a partir de lo registrado (para mostrar en
+ * la UI). Prioriza "errors" (detalle real de qué campo falló, ej. "patente:
+ * Servicio no encontrado...") sobre "message" — Aker manda siempre el mismo
+ * "message" genérico ("ws-itinerario - Errores de validación") tanto para
+ * errores puntuales como para los de categoría OTRO, así que mostrar message
+ * primero ocultaba el único dato útil para diagnosticar un error OTRO
+ * (reportado por Tobías 22/12/2026 — no podía trazar la causa de "Otro/Validación").
+ */
 function mensajeErrorAker_(datos) {
   if (datos.error) return datos.error;
   var resp = datos.respuesta;
   if (!resp) return 'Error desconocido';
   if (resp.raw) return 'Respuesta no válida del servidor de Aker (HTTP ' + (datos.httpStatus || '?') + ')';
-  if (resp.message) return resp.message;
   if (resp.errors) {
     var partes = [];
     for (var key in resp.errors) partes.push(key + ': ' + resp.errors[key]);
     return partes.join(' | ');
   }
+  if (resp.message) return resp.message;
   return 'Error desconocido';
 }
 
