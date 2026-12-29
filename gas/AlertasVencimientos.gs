@@ -36,9 +36,15 @@ var ALERTAS_TARIFARIO_TIMEZONE = 'America/Argentina/Mendoza'; // Argentina es un
 
 var DIAS_AVISO_PREVIO = 15;
 
-// ← completar con los emails reales antes de activar el trigger
+// Sincronizado con los emails reales ya cargados en el Script en producción
+// (este archivo había quedado desactualizado con un placeholder único).
 var ALERTAS_TARIFARIO_EMAILS_COMERCIAL = [
-  'comercial@andesmar.com.ar'
+  'ivanguirin@andesmar.com.ar',
+  'matiasgramajo@andesmar.com.ar',
+  'lucianazumer@andesmar.com.ar',
+  'emilianoderosas@andesmar.com.ar',
+  'luispesci@andesmar.com.ar',
+  'flaviorojas@andesmar.com.ar'
 ];
 var ALERTAS_TARIFARIO_EMAIL_PAULA = 'pauladonaire@andesmar.com.ar';
 
