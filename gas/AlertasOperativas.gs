@@ -17,15 +17,37 @@
 //      ahora NO revisa Esquemas-Costos, a pedido explícito).
 //
 // Antes de activar los triggers:
-//   a) Correr UNA VEZ inicializarLogAltasOperativas_() — carga en el log
-//      todos los vehículos/tripulantes que YA existen hoy en Driv.in,
-//      para no mandar un alud de "altas" de todo lo que ya existía.
+//   a) Correr inicializarLogAltasOperativas_() (es seguro correrla más de
+//      una vez, no duplica nada) — carga en el log todos los
+//      vehículos/tripulantes que YA existen hoy en Driv.in, para no mandar
+//      un alud de "altas" de todo lo que ya existía.
 //   b) Correr TEST_enviarMailesDePruebaAltas() y
 //      TEST_enviarMailPruebaEtiquetaCero() para ver el diseño real en la
 //      bandeja de entrada de Paula — no tocan el log ni mandan nada a los
 //      destinatarios reales, se pueden correr las veces que haga falta.
 //   c) Recién ahí correr setupTriggerAltasFlotaYTripulantes() y
 //      setupTriggerEtiquetasEnCero().
+//
+// Incidente 29/12/2026: se activó el trigger de altas SIN correr antes
+// inicializarLogAltasOperativas_(), y además esa función guardaba el log
+// fila por fila (un llamado a Sheets por cada vehículo/tripulante) — con
+// cientos de ellos de una sola vez, eso generó ~1000 mails de alta y,
+// como algunas filas del log no llegaban a guardarse a tiempo, se
+// repitieron en corridas siguientes. Fixes aplicados:
+//   - inicializarLogAltasOperativas_() ahora es idempotente (se puede
+//     re-correr para recuperarse) y escribe todo en un solo llamado.
+//   - El log se graba ANTES de mandar los mails (no después), así un
+//     envío fallido no se repite infinito.
+//   - Si una corrida detecta más de ALERTAS_ALTA_MAX_POR_CORRIDA altas de
+//     golpe, no manda un mail por cada una: avisa una sola vez a Paula y
+//     marca todo como notificado.
+//   - Los tripulantes se identifican por EMAIL, no por "id" — Driv.in no
+//     devuelve id para /users?role_name=driver (columna A de
+//     TripulantesTroncales siempre vacía), así que identificar por id
+//     hacía que el tripulante NUNCA quedara marcado como notificado.
+//   - El mail de alta de vehículo ya no muestra "Patente/Nombre/Tipo"
+//     (siempre vacíos en Driv.in) — muestra "Código" (que trae el formato
+//     "número - patente"), Empleador y Activo, confirmado en FlotaTroncales.
 // ============================================================
 
 // ── Configuración ─────────────────────────────────────────────────────────
@@ -48,9 +70,24 @@ var ALERTAS_ETIQUETA_CERO_EMAILS = [
   'flaviorojas@andesmar.com.ar'
 ];
 
+// Si en una sola corrida aparecen más altas que esto, es señal de que el log
+// no está bien sembrado (no son altas reales) — no se manda un mail por cada
+// una, se avisa una sola vez a Paula y se marcan como notificadas igual.
+var ALERTAS_ALTA_MAX_POR_CORRIDA = 20;
+
 // ════════════════════════════════════════════════════════════════════════
 // 1. ALTA DE VEHÍCULO / TRIPULANTE
 // ════════════════════════════════════════════════════════════════════════
+
+function obtenerVehiculosDrivin_() {
+  var data = drivinGet_('/vehicles');
+  return Array.isArray(data) ? data : [];
+}
+
+function obtenerTripulantesDrivin_() {
+  var data = drivinGet_('/users?role_name=driver');
+  return Array.isArray(data) ? data : [];
+}
 
 /** Punto de entrada del trigger horario. */
 function revisarAltasFlotaYTripulantes() {
@@ -59,61 +96,96 @@ function revisarAltasFlotaYTripulantes() {
   revisarAltasTripulantes_();
 }
 
-function revisarAltasVehiculos_() {
-  var lista = Array.isArray(drivinGet_('/vehicles')) ? drivinGet_('/vehicles') : [];
-  var yaNotificados = leerIdsYaNotificadosOperativas_('VEHICULO');
+// NOTA (29-30/12/2026): Driv.in no devuelve "id" para /users?role_name=driver
+// (columna A de TripulantesTroncales siempre vacía) — por eso los tripulantes
+// se identifican acá por EMAIL, no por id. Para vehículos sí hay "id" real
+// (columna A de FlotaTroncales tiene valores), así que esos sí usan id.
 
-  lista.forEach(function(v) {
-    var id = String(v.id || '');
-    if (!id || yaNotificados[id]) return;
+function revisarAltasVehiculos_() {
+  var lista = obtenerVehiculosDrivin_();
+  var yaNotificados = leerIdsYaNotificadosOperativas_('VEHICULO');
+  var nuevos = lista.filter(function(v) { return v.id != null && String(v.id) !== '' && !yaNotificados[String(v.id)]; });
+  if (!nuevos.length) return;
+
+  if (nuevos.length > ALERTAS_ALTA_MAX_POR_CORRIDA) {
+    registrarLogAlertasOperativasBatch_('VEHICULO', nuevos.map(function(v) { return { id: String(v.id), referencia: v.code || '' }; }));
+    avisarAltaMasivaOperativas_('VEHICULO', nuevos.length);
+    return;
+  }
+
+  // Se registra en el log ANTES de mandar los mails: si un envío puntual
+  // fallara, preferimos perder esa alerta (queda en el log de ejecución)
+  // antes que repetirla en cada corrida siguiente — ver nota del
+  // 30/12/2026 en el comentario de cabecera del archivo.
+  registrarLogAlertasOperativasBatch_('VEHICULO', nuevos.map(function(v) { return { id: String(v.id), referencia: v.code || '' }; }));
+
+  nuevos.forEach(function(v) {
     try {
       enviarAlertaAltaVehiculo_(v);
-      registrarLogAlertaOperativa_('VEHICULO', id, v.plate || v.code || v.name || '');
     } catch(e) {
-      console.error('Error mandando alerta de alta de vehiculo ' + id + ': ' + e.message);
+      console.error('Error mandando alerta de alta de vehiculo ' + v.id + ': ' + e.message);
     }
   });
 }
 
 function revisarAltasTripulantes_() {
-  var lista = Array.isArray(drivinGet_('/users?role_name=driver')) ? drivinGet_('/users?role_name=driver') : [];
+  var lista = obtenerTripulantesDrivin_();
   var yaNotificados = leerIdsYaNotificadosOperativas_('TRIPULANTE');
+  var nuevos = lista.filter(function(u) { return u.email && !yaNotificados[String(u.email).toLowerCase()]; });
+  if (!nuevos.length) return;
 
-  lista.forEach(function(u) {
-    var id = String(u.id || '');
-    if (!id || yaNotificados[id]) return;
+  if (nuevos.length > ALERTAS_ALTA_MAX_POR_CORRIDA) {
+    registrarLogAlertasOperativasBatch_('TRIPULANTE', nuevos.map(function(u) { return { id: String(u.email).toLowerCase(), referencia: u.email }; }));
+    avisarAltaMasivaOperativas_('TRIPULANTE', nuevos.length);
+    return;
+  }
+
+  registrarLogAlertasOperativasBatch_('TRIPULANTE', nuevos.map(function(u) { return { id: String(u.email).toLowerCase(), referencia: u.email }; }));
+
+  nuevos.forEach(function(u) {
     try {
       enviarAlertaAltaTripulante_(u);
-      registrarLogAlertaOperativa_('TRIPULANTE', id, u.email || ((u.first_name || '') + ' ' + (u.last_name || '')).trim());
     } catch(e) {
-      console.error('Error mandando alerta de alta de tripulante ' + id + ': ' + e.message);
+      console.error('Error mandando alerta de alta de tripulante ' + u.email + ': ' + e.message);
     }
   });
 }
 
 /**
- * Correr UNA SOLA VEZ, antes de instalar el trigger horario: marca como
- * "ya notificados" todos los vehículos y tripulantes que YA existen hoy en
- * Driv.in, para que la primera corrida del trigger no mande un mail por
- * cada uno de ellos (solo a partir de acá se avisa lo realmente nuevo).
+ * Correr antes de instalar el trigger horario (y es seguro volver a
+ * correrla después, por ejemplo para recuperarse de un problema: no
+ * duplica filas de lo que ya esté en el log). Marca como "ya notificados"
+ * todos los vehículos y tripulantes que existen HOY en Driv.in, para que
+ * el trigger no mande un mail por cada uno de ellos — solo avisa de lo
+ * realmente nuevo a partir de ahora.
  */
 function inicializarLogAltasOperativas_() {
   asegurarHojaLogAlertasOperativas_();
 
-  var vehiculos   = Array.isArray(drivinGet_('/vehicles')) ? drivinGet_('/vehicles') : [];
-  var tripulantes = Array.isArray(drivinGet_('/users?role_name=driver')) ? drivinGet_('/users?role_name=driver') : [];
+  var vehiculos   = obtenerVehiculosDrivin_();
+  var tripulantes = obtenerTripulantesDrivin_();
 
-  var filas = [];
+  var vehiculosNotificados   = leerIdsYaNotificadosOperativas_('VEHICULO');
+  var tripulantesNotificados = leerIdsYaNotificadosOperativas_('TRIPULANTE');
+
+  var items = [];
   vehiculos.forEach(function(v) {
-    if (v.id != null) filas.push([new Date().toISOString(), 'VEHICULO', String(v.id), v.plate || v.code || '']);
+    var id = v.id != null ? String(v.id) : '';
+    if (id && !vehiculosNotificados[id]) items.push({ tipo: 'VEHICULO', id: id, referencia: v.code || '' });
   });
   tripulantes.forEach(function(u) {
-    if (u.id != null) filas.push([new Date().toISOString(), 'TRIPULANTE', String(u.id), u.email || '']);
+    var id = u.email ? String(u.email).toLowerCase() : '';
+    if (id && !tripulantesNotificados[id]) items.push({ tipo: 'TRIPULANTE', id: id, referencia: u.email });
   });
 
-  if (filas.length) sheetsAppend_(ALERTAS_OPERATIVAS_SHEET_ID, ALERTAS_OPERATIVAS_LOG_TAB + '!A:D', filas);
-  console.log('Log de altas inicializado con ' + filas.length + ' registro(s) existentes (' +
-    vehiculos.length + ' vehículos, ' + tripulantes.length + ' tripulantes). A partir de ahora solo se avisa de lo nuevo.');
+  if (items.length) {
+    var ahora = new Date().toISOString();
+    sheetsAppend_(ALERTAS_OPERATIVAS_SHEET_ID, ALERTAS_OPERATIVAS_LOG_TAB + '!A:D', items.map(function(it) {
+      return [ahora, it.tipo, it.id, it.referencia];
+    }));
+  }
+  console.log('Log de altas actualizado con ' + items.length + ' registro(s) nuevo(s) (de ' +
+    vehiculos.length + ' vehículos y ' + tripulantes.length + ' tripulantes relevados). A partir de ahora solo se avisa de lo nuevo.');
 }
 
 /** Configura el disparador horario de revisarAltasFlotaYTripulantes. Correr una sola vez (o de nuevo para reinstalar). */
@@ -130,23 +202,24 @@ function setupTriggerAltasFlotaYTripulantes() {
 
 function construirAlertaAltaVehiculo_(v) {
   var fechaDisplay = Utilities.formatDate(new Date(), ALERTAS_OPERATIVAS_TIMEZONE, 'dd/MM/yyyy HH:mm');
-  var patente = v.plate || '(sin patente)';
-  var asunto = '[ALTA DE VEHÍCULO] ' + patente;
+  var codigo = v.code || '(sin código)';
+  var asunto = '[ALTA DE VEHÍCULO] ' + codigo;
 
+  // Driv.in (/vehicles) solo devuelve con datos: id, code (suele venir como
+  // "número - patente"), employer_name, is_active — se confirmó mirando
+  // FlotaTroncales (29/12/2026): "name"/"plate"/"type" vienen siempre
+  // vacíos, así que no se muestran acá para no mostrar filas en blanco.
   var filas = [
-    ['Patente',   v.plate || ''],
-    ['Código',    v.code  || ''],
-    ['Nombre',    v.name  || ''],
-    ['Tipo',      v.type  || ''],
-    ['Empleador', v.employer_name || ''],
-    ['Activo',    v.is_active != null ? String(v.is_active) : '']
+    ['Código (Driv.in)', v.code || ''],
+    ['Empleador',        v.employer_name || ''],
+    ['Activo',           v.is_active != null ? String(v.is_active) : '']
   ];
 
   var contenido =
     '<p style="margin:0 0 12px 0;">Hola,</p>' +
     '<p style="margin:0 0 16px 0;">Se detectó un vehículo nuevo en Driv.in el <strong>' + fechaDisplay + '</strong>:</p>' +
     construirTablaDatosOperativa_(filas) +
-    '<p style="margin:16px 0 0 0;font-size:12px;color:#64748b;">Nota: Driv.in no informa un "usuario" asociado al vehículo en este endpoint, así que ese dato no se puede incluir acá.</p>';
+    '<p style="margin:16px 0 0 0;font-size:12px;color:#64748b;">Nota: Driv.in no informa patente, nombre, tipo ni usuario por separado en este endpoint — "Código" suele venir con el formato "número - patente".</p>';
 
   return { asunto: asunto, cuerpo: plantillaEmailTarifario_('ALTA DE FLOTA', 'Vehículo nuevo detectado', contenido) };
 }
@@ -202,18 +275,18 @@ function construirTablaDatosOperativa_(filas) {
  * Correr desde el editor (▶ Ejecutar, con "TEST_revisarAltasFlotaYTripulantes" seleccionada).
  */
 function TEST_revisarAltasFlotaYTripulantes() {
-  var vehiculos   = Array.isArray(drivinGet_('/vehicles')) ? drivinGet_('/vehicles') : [];
-  var tripulantes = Array.isArray(drivinGet_('/users?role_name=driver')) ? drivinGet_('/users?role_name=driver') : [];
+  var vehiculos   = obtenerVehiculosDrivin_();
+  var tripulantes = obtenerTripulantesDrivin_();
   var vehiculosNotificados   = leerIdsYaNotificadosOperativas_('VEHICULO');
   var tripulantesNotificados = leerIdsYaNotificadosOperativas_('TRIPULANTE');
 
-  var vehiculosNuevos   = vehiculos.filter(function(v)   { return v.id != null && !vehiculosNotificados[String(v.id)]; });
-  var tripulantesNuevos = tripulantes.filter(function(u) { return u.id != null && !tripulantesNotificados[String(u.id)]; });
+  var vehiculosNuevos   = vehiculos.filter(function(v)   { return v.id != null && String(v.id) !== '' && !vehiculosNotificados[String(v.id)]; });
+  var tripulantesNuevos = tripulantes.filter(function(u) { return u.email && !tripulantesNotificados[String(u.email).toLowerCase()]; });
 
   console.log('Vehículos nuevos sin notificar: ' + vehiculosNuevos.length);
-  vehiculosNuevos.forEach(function(v) { console.log(' - id=' + v.id + ' patente=' + (v.plate || '')); });
+  vehiculosNuevos.forEach(function(v) { console.log(' - id=' + v.id + ' code=' + (v.code || '')); });
   console.log('Tripulantes nuevos sin notificar: ' + tripulantesNuevos.length);
-  tripulantesNuevos.forEach(function(u) { console.log(' - id=' + u.id + ' email=' + (u.email || '')); });
+  tripulantesNuevos.forEach(function(u) { console.log(' - email=' + u.email); });
 }
 
 /**
@@ -224,8 +297,7 @@ function TEST_revisarAltasFlotaYTripulantes() {
  */
 function TEST_enviarMailesDePruebaAltas() {
   var vehiculoPrueba = {
-    id: 'PRUEBA', plate: 'AA123BB', code: 'V-001', name: 'Scania R450 (ejemplo)',
-    type: 'Camión', employer_name: 'ANDESMAR CARGAS SA (ejemplo)', is_active: true
+    id: 'PRUEBA', code: '149 - EDH755 (ejemplo)', employer_name: 'ANDESMAR CARGAS SA (ejemplo)', is_active: true
   };
   var tripulantePrueba = {
     id: 'PRUEBA', first_name: 'Juan', last_name: 'Pérez (ejemplo)',
@@ -281,10 +353,34 @@ function leerIdsYaNotificadosOperativas_(tipo) {
   return set;
 }
 
-function registrarLogAlertaOperativa_(tipo, id, referencia) {
-  sheetsAppend_(ALERTAS_OPERATIVAS_SHEET_ID, ALERTAS_OPERATIVAS_LOG_TAB + '!A:D', [[
-    new Date().toISOString(), tipo, id, referencia
-  ]]);
+/** Registra varios IDs de una sola vez (1 sola llamada a Sheets por corrida, en vez de una por ID). */
+function registrarLogAlertasOperativasBatch_(tipo, items) {
+  if (!items.length) return;
+  var ahora = new Date().toISOString();
+  var filas = items.map(function(it) { return [ahora, tipo, it.id, it.referencia]; });
+  sheetsAppend_(ALERTAS_OPERATIVAS_SHEET_ID, ALERTAS_OPERATIVAS_LOG_TAB + '!A:D', filas);
+}
+
+/**
+ * Avisa a Paula (no a los destinatarios reales) cuando una corrida detecta
+ * más altas de golpe que ALERTAS_ALTA_MAX_POR_CORRIDA — normalmente señal
+ * de que el log no está bien sembrado, no de altas reales. Pasó el
+ * 29/12/2026: sin inicializarLogAltasOperativas_() corrida antes de activar
+ * el trigger, se mandó un mail por cada vehículo/tripulante ya existente.
+ */
+function avisarAltaMasivaOperativas_(tipo, cantidad) {
+  var asunto = '[REVISAR] Se detectaron ' + cantidad + ' altas de ' + tipo + ' de una sola vez';
+  var contenido =
+    '<p style="margin:0 0 12px 0;">Hola,</p>' +
+    '<p style="margin:0 0 16px 0;">En esta corrida se detectaron <strong>' + cantidad + '</strong> altas de "' + escaparHtmlTarifario_(tipo) + '" al mismo tiempo — ' +
+    'es demasiado para ser altas reales nuevas, así que no se mandó un mail por cada una (para no inundar a Comercial/Operaciones). ' +
+    'Seguramente el log de altas ya notificadas estaba vacío o incompleto — conviene revisar la pestaña <code>' + ALERTAS_OPERATIVAS_LOG_TAB + '</code>. ' +
+    'Estos IDs ya quedaron marcados como notificados para que no se repitan en la próxima corrida.</p>';
+  MailApp.sendEmail({
+    to: ALERTAS_OPERATIVAS_EMAIL_PAULA,
+    subject: asunto,
+    htmlBody: plantillaEmailTarifario_('AVISO INTERNO', 'Alta masiva detectada', contenido)
+  });
 }
 
 // ════════════════════════════════════════════════════════════════════════
